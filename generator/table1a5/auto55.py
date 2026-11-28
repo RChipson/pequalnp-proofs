@@ -148,6 +148,30 @@ def auto_file(step, stmt):
     return out
 SIX = ('Table 2: for the monotone six-input f', 'Table 2: six-input monotone f')
 SIXF = ('False: for the monotone six-input f', 'False: six-input monotone f')
+def capped(out, cap='40', secs='420'):
+    c = subprocess.run(['python3', 'generator/onenot8k/compile_capped.py', out, cap, secs], capture_output=True, text=True, env=ENV)
+    return c.returncode == 0, (c.stdout.strip().split('\n') or [''])[-1]
+def six_file_new(step, stmt):
+    # the larger six-input functions: the chunked search for 10 or 11 gates (gen6k.py), the table engine for 12 (gen6t.py)
+    d = f'{S}/desk/six/k'; os.makedirs(d, exist_ok=True)
+    sf = f'{d}/stmt_{step}.txt'; open(sf, 'w').write(stmt); out = f'{d}/{step.replace("-", "_")}.lean'
+    for cmd in (['python3', 'generator/sixinput/gen6k.py', step, sf, out], ['python3', 'generator/sixinput/gen6t.py', step, sf, out, '1', '12', '12']):
+        try: r = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
+        except subprocess.TimeoutExpired: continue
+        if r.returncode == 0:
+            ok, last = capped(out)
+            return (out, r.stdout.strip().split('\n')[-1][-70:] + ' | ' + last) if ok else (None, 'does not compile here: ' + last)
+    return None, 'no circuit of 10, 11 or 12 gates found'
+def three_file(step, stmt):
+    # "three ordered outputs": the true side is known from a short search (generator/threeout)
+    d = f'{S}/desk/three'; os.makedirs(d, exist_ok=True)
+    sf = f'{d}/stmt_{step}.txt'; open(sf, 'w').write(stmt); out = f'{d}/{step.replace("-", "_")}.lean'
+    script = 'generator/threeout/genexceed.py' if stmt.startswith('¬') else 'generator/threeout/genfit.py'
+    r = subprocess.run(['python3', script, step, sf, out], capture_output=True, text=True, timeout=300)
+    if r.returncode == 1: return None, 'false'
+    if r.returncode != 0: return None, r.stdout.strip()[-100:]
+    ok, last = capped(out)
+    return (out, last) if ok else (None, 'does not compile here: ' + last)
 def eight_file(step, stmt):
     # the dense graphs first (generator/onenot8k/gen8k.py: the search engine of a merged proof, with this graph's
     # data); the gate-elimination chain (generator/onenot8/gen8.py) is for the sparse ones
@@ -314,13 +338,23 @@ while True:
                     log('handed back', step, 'as statement_seems_false |', rr.stdout.strip()[:80])
             else:
                 log('eight-vertex refutation row', step, ': twin not proved (', why[:120], '); handing back after 20 minutes')
+    elif 'three ordered outputs' in title.lower():
+        out, why = three_file(step, stmt)
+        if out:
+            s = subprocess.run(['bash', 'generator/submit.sh', step, out], capture_output=True, text=True, env=dict(ENV, NOCHECK='1', BG_RELEASE='1'))
+            log('SENT', step, '|', why, '|', (s.stdout + s.stderr).strip().split('\n')[-1][:200])
+        elif why == 'false':
+            open(f'/tmp/reason_{step}', 'w').write('statement_seems_false'); log('three-outputs row', step, ': the other side is the true one')
+        else:
+            log('three-outputs row', step, ':', why)
     elif title.startswith(SIX):
         if str(g.get('pr_open', '0')) not in ('0', 'None'):
             log(step, 'six-input row with a pull request already waiting; handing back after 20 minutes')
         else:
-            out, why = six_file(step, stmt)
+            out, why = six_file_new(step, stmt)
+            if not out: out, why = six_file(step, stmt)
             if out:
-                s = subprocess.run(['bash', 'generator/submit.sh', step, out], capture_output=True, text=True, env=dict(ENV, NOCHECK='1'))
+                s = subprocess.run(['bash', 'generator/submit.sh', step, out], capture_output=True, text=True, env=dict(ENV, NOCHECK='1', BG_RELEASE='1'))
                 log('SENT', step, '|', why, '|', (s.stdout + s.stderr).strip().split('\n')[-1][:200])
             else:
                 log('six-input row', step, why[:200], '; handing back after 20 minutes')
@@ -342,7 +376,7 @@ while True:
                 log('handed back', step, 'as statement_seems_false |', rr.stdout.strip()[:80])
             else:
                 log('six-input refutation row', step, ': twin not proved (', why[:120], '); handing back after 20 minutes')
-    elif 'is represented on the one-a-side promise by an AND/OR circuit of fan-in two with at most' in title or MONOROW.fullmatch(' '.join(stmt.split())):
+    elif 'is represented on the one-a-side promise by an AND/OR circuit of fan-in two with at most' in title or (MONOROW.fullmatch(' '.join(stmt.split())) and not title.startswith('One-a-side promise: the')):
         # a graph given by a mask, AND/OR gates only: the mixed-OR block circuit (generator/keycover/row8.py)
         dm = f'{S}/desk/row8'; os.makedirs(dm, exist_ok=True)
         sf = f'{dm}/stmt_{step}.txt'; open(sf, 'w').write(stmt); om = f'{dm}/{step.replace("-", "_")}.lean'
@@ -365,7 +399,8 @@ while True:
         dm = f'{S}/desk/rowrect'; os.makedirs(dm, exist_ok=True)
         sf = f'{dm}/stmt_{step}.txt'; open(sf, 'w').write(stmt); om = f'{dm}/{step.replace("-", "_")}.lean'
         try:
-            rr = subprocess.run(['python3', 'generator/encoder/rowrect.py', step, sf, om], capture_output=True, text=True, timeout=300)
+            rr = subprocess.run(['python3', 'generator/encoder/rowrect2.py', step, sf, om], capture_output=True, text=True, timeout=600)
+            if rr.returncode != 0: rr = subprocess.run(['python3', 'generator/encoder/rowrect.py', step, sf, om], capture_output=True, text=True, timeout=300)
             rc, msg = rr.returncode, rr.stdout.strip()[-80:]
         except subprocess.TimeoutExpired:
             rc, msg = 3, 'not finished in time'
@@ -385,8 +420,10 @@ while True:
         dm = f'{S}/desk/twolit'; os.makedirs(dm, exist_ok=True)
         sf = f'{dm}/stmt_{step}.txt'; open(sf, 'w').write(stmt); om = f'{dm}/{step.replace("-", "_")}.lean'
         rc, msg = 3, ''
-        tu = subprocess.run(['python3', 'generator/respond/try_unit.py', step], capture_output=True, text=True)
-        if tu.returncode == 0: om = tu.stdout.strip().split('\n')[-1]; rc, msg = 0, 'generic prover'
+        q2 = subprocess.run(['python3', 'generator/twolit/twolit2.py', step, sf, om], capture_output=True, text=True)
+        tu = q2 if q2.returncode == 0 and capped(om, '12', '300')[0] else subprocess.run(['python3', 'generator/respond/try_unit.py', step], capture_output=True, text=True)
+        if tu is q2: rc, msg = 0, 'quick search: ' + q2.stdout.strip()[-60:]
+        elif tu.returncode == 0: om = tu.stdout.strip().split('\n')[-1]; rc, msg = 0, 'generic prover'
         else:
             try:
                 rr = subprocess.run(['python3', 'generator/twolit/twolit.py', step, sf, om, '90'], capture_output=True, text=True, timeout=120)
