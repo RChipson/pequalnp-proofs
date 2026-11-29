@@ -25,15 +25,19 @@ THREE = FAM == 'three'
 # --family promise / twolit: the search rows "One-a-side promise: the a by b bipartite graph ... at most k gates" and
 # "The two-lit function of the graph H ... at most k gates" (the exact searches the desk loop uses for them)
 SEARCH = FAM in ('promise', 'twolit')
-SIX = FAM in ('six', 'three', 'promise', 'twolit')
-FAMILY = 'One-a-side promise: the' if FAM == 'promise' else 'The two-lit function' if FAM == 'twolit' else ('Three ordered outputs', 'On five input bits, three ordered outputs') if THREE else 'Table 2: for the monotone six-input f' if SIX else 'At fan-in two, one NOT gate saves nothing on edges'
+# --family k15: the one-NOT rows whose graph needs 15 gates (generator/onenot8k/gen8k.py on the text of the merged
+# L_meta_60285).  Only rows the ordinary one-NOT sweep has already passed over (/tmp/sweep_heavy.txt) are looked at.
+# The data takes ten minutes or more to find, so the file is made first and the row is taken only then.
+K15 = FAM == 'k15'
+SIX = FAM in ('six', 'three', 'promise', 'twolit', 'k15')
+FAMILY = 'At fan-in two, one NOT gate saves nothing on edges' if K15 else 'One-a-side promise: the' if FAM == 'promise' else 'The two-lit function' if FAM == 'twolit' else ('Three ordered outputs', 'On five input bits, three ordered outputs') if THREE else 'Table 2: for the monotone six-input f' if SIX else 'At fan-in two, one NOT gate saves nothing on edges'
 MINUTES = int(sys.argv[sys.argv.index('--minutes') + 1]) if '--minutes' in sys.argv else 95
 COPY = int(sys.argv[sys.argv.index('--copy') + 1]) if '--copy' in sys.argv else 0
 T_END = time.time() + MINUTES * 60
-TRIED = f'/tmp/sweep_tried_{FAM}.txt' if SEARCH else '/tmp/sweep_tried_three.txt' if THREE else '/tmp/sweep_tried_six.txt' if SIX else '/tmp/sweep_tried.txt'      # rows already asked for
+TRIED = f'/tmp/sweep_tried_{FAM}.txt' if SEARCH or K15 else '/tmp/sweep_tried_three.txt' if THREE else '/tmp/sweep_tried_six.txt' if SIX else '/tmp/sweep_tried.txt'      # rows already asked for
 LIST = f'{S}/gaps_sweep.json'
 
-LOGF = f'/tmp/loop_{FAM}_{COPY}.log' if SEARCH else '/tmp/loop_three.log' if THREE else ['/tmp/loop_now.log', '/tmp/loop_1.log', '/tmp/loop_2.log'][COPY % 3]     # the files the checks read
+LOGF = f'/tmp/loop_{FAM}_{COPY}.log' if SEARCH or K15 else '/tmp/loop_three.log' if THREE else ['/tmp/loop_now.log', '/tmp/loop_1.log', '/tmp/loop_2.log'][COPY % 3]     # the files the checks read
 open(LOGF, 'w').close()
 def log(*a):
     line = ' '.join(str(x) for x in (time.strftime('%H:%M:%S', time.gmtime()),) + a)
@@ -59,16 +63,20 @@ def free_rows():
     try: gaps = json.load(open(LIST))['gaps']
     except Exception: return []
     return [g for g in gaps if g.get('title', '').startswith(FAMILY) and str(g.get('pr_open', '0')) in ('0', 'None')
-            and g.get('offerable_now') and not g.get('held_now')]
+            and (K15 or (g.get('offerable_now') and not g.get('held_now')))]
 
 def claim(rows):
     # one row no copy has asked for yet; the choice is recorded under a lock so that two copies never take the same
     with open(TRIED, 'a+') as f:
         fcntl.flock(f, fcntl.LOCK_EX); f.seek(0); done = set(f.read().split())
         rows = [g for g in rows if g['id'] not in done]
+        if K15:
+            try: heavy = set(open('/tmp/sweep_heavy.txt').read().split())
+            except Exception: heavy = set()
+            rows = [g for g in rows if g['id'] in heavy]
         if not rows: return None
         # the sparser graphs first: among them a least circuit of 14 gates or fewer is more common
-        if SIX:
+        if SIX and not K15:
             # the newest rows first: a fresh batch still holds 10 to 12-gate functions, the older rows are what
             # every team has passed over
             rows.sort(key=lambda g: (str(g.get('posted_at') or ''), g['id']), reverse=True)
@@ -76,6 +84,11 @@ def claim(rows):
             g = random.choice(rows if SEARCH else rows[:24])
         else:
             ne = lambda g: len(re.findall(r'\d-\d', g.get('title', '')))
+            if K15:
+                # rows the desk would hand out now come first, then rows nobody holds; among them the sparser graphs
+                # (more of those have a 15-gate circuit; the densest need 16, which is beyond the text used)
+                fr = lambda g: (not g.get('offerable_now'), bool(g.get('held_now')))
+                best = min(fr(g) for g in rows); rows = [g for g in rows if fr(g) == best]
             least = min(ne(g) for g in rows)
             g = random.choice([g for g in rows if ne(g) == least])
         f.write(g['id'] + '\n'); f.flush()
@@ -109,7 +122,20 @@ def gen_search(step, stmt):
     if r.returncode != 0 or not os.path.exists(out): return None, (r.stdout + r.stderr).strip()[-120:].replace('\n', ' ')
     return out, _R(r.stdout.strip()[-70:])
 
+def gen_k15(step, stmt):
+    d = f'{S}/desk/onenot8k/k15'; os.makedirs(d, exist_ok=True)
+    sf = f'{d}/stmt_{step}.txt'; open(sf, 'w').write(stmt)
+    out = f'{d}/{step.replace("-", "_")}.lean'
+    try:
+        r = subprocess.run(['python3', 'generator/onenot8k/gen8k.py', step, sf, out], capture_output=True, text=True, timeout=2400,
+                           env=dict(os.environ, GEN8K_HEAVY='1'))
+    except subprocess.TimeoutExpired:
+        return None, 'the searches for the data timed out'
+    if r.returncode != 0 or not os.path.exists(out): return None, (r.stdout + r.stderr).strip()[-160:].replace('\n', ' ')
+    return out, r
+
 def gen_six(step, stmt):
+    if K15: return gen_k15(step, stmt)
     if THREE: return gen_three(step, stmt)
     if SEARCH: return gen_search(step, stmt)
     # the data and the file (searches outside Lean only); nothing is compiled here
@@ -132,8 +158,10 @@ def gen_six(step, stmt):
 def build_six(step, stmt, ready=None):
     out, r = ready if ready else gen_six(step, stmt)
     if not out: return None, r
-    c = subprocess.run(f'flock /tmp/lean_six_{COPY % 2}.lock python3 generator/onenot8k/compile_capped.py {out} 40 420', shell=True,
-                       capture_output=True, text=True, env=ENV)
+    # a 15-gate one-NOT file: alone on the machine (the lock of the one-NOT compiles), at most 12.5 GB and 15 minutes
+    cmd = (f'flock /tmp/lean.lock python3 generator/onenot8k/compile_capped.py {out} 12.5 900' if K15 else
+           f'flock /tmp/lean_six_{COPY % 2}.lock python3 generator/onenot8k/compile_capped.py {out} 40 420')
+    c = subprocess.run(cmd, shell=True, capture_output=True, text=True, env=ENV)
     last = (c.stdout.strip().split('\n') or [''])[-1]
     if c.returncode != 0: return None, r.stdout.strip()[-70:] + ' | does not compile here: ' + c.stdout.strip()[-200:].replace('\n', ' ')
     return out, r.stdout.strip().split('\n')[-1][-70:] + ' | ' + last
@@ -251,6 +279,7 @@ if SIX:
         ready = gen_six(want, stmt)
         if not ready[0]:
             if SEARCH: log('left alone', want, '|', str(ready[1])[:110])
+            elif K15: log('left alone', want, '|', str(ready[1])[-110:])
             elif not THREE: open('/tmp/sweep_six_slow.txt', 'a').write(want + '\n'); log('left alone', want, '| no circuit of 10, 11 or 12 gates found in the quick look')
             continue
         # the public list runs minutes behind: GitHub is asked whether a pull request for this row is already waiting
@@ -265,6 +294,13 @@ if SIX:
         if not m:
             log('not leased', want, '|', r.stdout.strip().split('\n')[-1][:160])
             if 'PAUSED' in r.stdout: time.sleep(60)
+            elif K15:
+                # the desk does not hand this row out by name just now (it was handed back within the hour, or its
+                # twin is out).  The file is ready: it is compiled, and a proof that compiles is leased with
+                # next --proof-of (join.txt) and sent.
+                out, why = build_six(want, stmt, ready)
+                if out: send_proved(want, out, stmt)
+                else: log('no proof for', want, '|', str(why)[:200])
             continue
         step = m.group(1); hold(step, 'out_of_time')
         if step != want:

@@ -18,8 +18,10 @@ sys.path.insert(0, os.path.join(HERE, '..', 'encoder'))
 import msynth
 TEMPLATE_ID = 'L_meta_28304'
 
-def template():
-    return subprocess.run(['git', '-C', '/home/user/pequalnp-proofs', 'show', f'upstream/main:lean/PEqualNP/Outside/{TEMPLATE_ID}.lean'],
+TEMPLATE15_ID = 'L_meta_60285'     # 15-gate graphs: the same engine with a second table (bounds for circuits with one NOT)
+
+def template(tid=None):
+    return subprocess.run(['git', '-C', '/home/user/pequalnp-proofs', 'show', f'upstream/main:lean/PEqualNP/Outside/{tid or TEMPLATE_ID}.lean'],
                           capture_output=True, text=True, check=True).stdout
 
 def parse(stmt):
@@ -70,6 +72,46 @@ def mono(E, vs, lo, hi, secs, shaped=False):
                 return w[outw]
             assert all(ev(r) == f(r) for r in range(1 << n))
             return k, gates, outw
+    return None, None, None
+
+def combos5(k):
+    """Gate patterns OR^p1 AND^q1 OR^p2 AND^q2 OR^r of k gates: five layers.  The least circuits of the densest graphs
+    have this form (an AND feeds ORs that feed further ANDs); the three-layer shape misses them by one gate."""
+    out = []
+    for q1 in (1, 2):
+        for q2 in (2, 3):
+            for r in (q2 - 1, q2):
+                for p2 in (3, 2):
+                    p1 = k - q1 - q2 - r - p2
+                    if p1 >= 3 and r >= 1: out.append((p1, q1, p2, q2, r))
+    out.sort(key=lambda c: (c not in ((8, 1, 3, 2, 1), (6, 2, 3, 2, 2)), ))
+    return out
+
+def _one5(a):
+    E, vs, combo, secs = a
+    vs = sorted(vs); n = len(vs); idx = {v: i for i, v in enumerate(vs)}
+    ed = [(idx[x], idx[y]) for x, y in E if x in idx and y in idx]
+    f = lambda r: any(r >> x & 1 and r >> y & 1 for x, y in ed)
+    rows = sorted(set((1 << x) | (1 << y) for x, y in ed)) + [r for r in range(1 << n) if not f(r) and all(f(r | 1 << v) for v in range(n) if not r >> v & 1)]
+    R = len(rows); incols = [sum(1 << j for j, r in enumerate(rows) if r >> i & 1) for i in range(n)]
+    target = sum(1 << j for j, r in enumerate(rows) if f(r)); k = sum(combo); ops = []
+    for i, c in enumerate(combo): ops += [i % 2 == 1] * c
+    res = msynth.search(n, incols, R, [target], k, 'andor', secs, 0, lambda L: [[L['op'][g]] if ops[g] else [-L['op'][g]] for g in range(k)])
+    if not isinstance(res, tuple): return None
+    gates, outw = res[0], res[1][0]
+    def ev(r):
+        w = [bool(r >> i & 1) for i in range(n)]
+        for op, x, y in gates: w.append((w[x] and w[y]) if op == 'and' else (w[x] or w[y]))
+        return w[outw]
+    assert all(ev(r) == f(r) for r in range(1 << n))
+    return k, gates, outw
+
+def mono5(E, vs, k, secs=30.0, procs=3):
+    """A circuit of exactly k gates in one of the five-layer patterns, searched side by side; (k, gates, out) or Nones."""
+    import multiprocessing
+    with multiprocessing.Pool(procs) as pool:
+        for res in pool.imap_unordered(_one5, [(E, vs, c, secs) for c in combos5(k)]):
+            if res: pool.terminate(); return res
     return None, None, None
 
 SO = 'set_option maxRecDepth 100000 in\nset_option maxHeartbeats 0 in\n'
@@ -126,6 +168,126 @@ def big(v):
     for w in words[1:]: e = f'Nat.lor (Nat.shiftLeft ({e}) 64) {hex(w)}'
     return e
 
+def render15(step, stmt, flat, E, m, gates, outw, ents, NN, vals, segsX, segsY):
+    """The file for a graph of m gates (m at most 15) on the text of the merged L_meta_60285: the tables of AND/OR
+    sizes as before, the same entries again as bounds for circuits with one NOT gate (each checked by Lean), and the
+    root check for one NOT cut into pieces by the buckets of the first pair (GEN8K_ROOT pieces, 12 unless set)."""
+    L = m - 1
+    t = template(TEMPLATE15_ID)
+    def sub_line(prefix, new, count=1):
+        nonlocal t
+        lines = t.split('\n'); n = 0
+        for i, l in enumerate(lines):
+            if l.startswith(prefix): lines[i] = new; n += 1
+        assert n == count, (prefix, n)
+        t = '\n'.join(lines)
+    for k, v in enumerate(vals): sub_line(f'def bigNat_{k} : Nat := ', f'def bigNat_{k} : Nat := {big(v)}')
+    sub_line('def NN : Nat := ', f'def NN : Nat := {NN}')
+    fmt = lambda S: '[' + ', '.join(f'({a}, {b})' for a, b in S) + ']'
+    sub_line('def segsX : List (ℕ × ℕ) := ', 'def segsX : List (ℕ × ℕ) := ' + fmt(segsX))
+    sub_line('def segsY : List (ℕ × ℕ) := ', 'def segsY : List (ℕ × ℕ) := ' + fmt(segsY))
+    i0 = t.index('def rt3_0 : List (ℕ × ℕ) := ')
+    i1 = t.index('open PEqualNP.CircuitLowerBounds PEqualNP.MetaComplexity\nsection circuit')
+    def chunks(S, n): return [S[i:i + n] for i in range(0, len(S), n)] or [[]]
+    def nest(parts, f):
+        e = parts[0]
+        for x in parts[1:]: e = f'{f}({e}) ({x})' if f.endswith(' ') else f'({f} {e} {x})'
+        return e
+    def cat(names):
+        e = names[0]
+        for x in names[1:]: e = f'({e} ++ {x})'
+        return e
+    blk = ''; names = {}
+    per = {'rt3': 9, 'rt2': 5, 'rt1': 1, 'bq3': 9, 'bq2': 4, 'bq1': 1}
+    for pre in ('rt', 'bq'):
+        for d in (3, 2, 1):
+            cs = chunks(ents[d], per[f'{pre}{d}']); names[f'{pre}{d}'] = [f'{pre}{d}_{i}' for i in range(len(cs))]
+            for i, c in enumerate(cs): blk += f'def {pre}{d}_{i} : List (ℕ × ℕ) := {fmt(c)}\n'
+            blk += f'def {pre}{d} : List (ℕ × ℕ) := {cat(names[f"{pre}{d}"])}\n'
+        if pre == 'rt': blk += 'def rt : List (ℕ × ℕ) := rt1 ++ rt2 ++ rt3\n'
+    blk += 'def rt_b : List (ℕ × ℕ) := up (bq1 ++ bq2 ++ bq3) rt\n'
+    def ap(parts, f):
+        e = parts[0]
+        for x in parts[1:]: e = f'({f} {e} {x})'
+        return e
+    for d, Q, T, prev in ((3, 'pr [] e.1', '[]', '(by simp)'), (2, 'pr rt3 e.1', 'rt3', 'i3'), (1, 'pr (rt2 ++ rt3) e.1', 'rt2 ++ rt3', 'i23')):
+        for i, nm in enumerate(names[f'rt{d}']):
+            blk += SO + f'theorem r{d}_{i} : {nm}.all (fun e => okE [] ({Q}) e) = true := by decide +kernel\n'
+        blk += f'lemma i{d} : ∀ e ∈ rt{d}, Imp [] e.1 e.2 := ' + ap([f'(okAll (T := {T}) r{d}_{i} {prev})' for i in range(len(names[f'rt{d}']))], 'apI') + '\n'
+        if d == 2: blk += 'lemma i23 : ∀ e ∈ rt2 ++ rt3, Imp [] e.1 e.2 := apI i2 i3\n'
+    blk += 'lemma ir : ∀ e ∈ rt, Imp [] e.1 e.2 := apI (apI i1 i2) i3\n'
+    blk += SO + 'theorem root_p : pOk 0 rt = true := by decide +kernel\n'
+    for q in range(4): blk += SO + f'theorem cr{q} : chk [] rt 0 {L - 1} {q} FF 1 = false := by decide +kernel\n'
+    hi = list(range(4, L))
+    blk += SO + f'theorem root_hi : okT [] rt 0 {L} {hi} = true := by decide +kernel\n'
+    blk += f'lemma iroot : Imp [] 0 {L} := imp_ts (Or.inl rfl) root_p (by norm_num) ir (fun t ht => by\n  have h := root_hi\n'
+    blk += "  simp only [okT, List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true, Bool.not_eq_true'] at h\n"
+    blk += '  obtain ⟨' + ', '.join(f'h{q}' for q in hi) + '⟩ := h\n  interval_cases t\n'
+    blk += '\n'.join([f'  · exact (one1 cr{q})' for q in range(4)] + [f'  · exact one h{q}' for q in hi]) + ')\n'
+    for d, a, prevb, ia, it in ((3, 'okB [] rt3 []', '(by simp)', 'i3', '(by simp)'), (2, 'okB bq3 rt2 rt3', 'ib3', 'i2', 'i3'),
+                                (1, 'okB (bq2 ++ bq3) rt1 (rt2 ++ rt3)', 'ib23', 'i1', 'i23')):
+        for i, nm in enumerate(names[f'bq{d}']):
+            blk += SO + f'theorem b{d}_{i} : {nm}.all ({a}) = true := by decide +kernel\n'
+        blk += f'lemma ib{d} : ∀ e ∈ bq{d}, ImpB [] e.1 (e.2 + 1) 1 := ' + ap([f'(okAllB b{d}_{i} {prevb} {ia} {it})' for i in range(len(names[f'bq{d}']))], 'apB') + '\n'
+        if d == 2: blk += 'lemma ib23 : ∀ e ∈ bq2 ++ bq3, ImpB [] e.1 (e.2 + 1) 1 := apB ib2 ib3\n'
+    blk += 'lemma ib_all : ∀ e ∈ bq1 ++ bq2 ++ bq3, ImpB [] e.1 (e.2 + 1) 1 := apB (apB ib1 ib2) ib3\n'
+    blk += 'lemma ir_b : ∀ e ∈ rt_b, ImpB [] e.1 e.2 1 := up_imp ib_all ir\n'
+    blk += SO + 'theorem root_pb : pOk 0 rt_b = true := by decide +kernel\n'
+    MM = int(re.search(r'^def MM : ℕ := (\d+)$', t, re.M).group(1))
+    G = int(os.environ.get('GEN8K_ROOT', '12'))
+    masks = [(sum(1 << b for b in range(MM) if b % G == g), 1 if g == 0 else 0) for g in range(G)]
+    for g, (hmask, ph) in enumerate(masks):
+        blk += f'def hmb0_{g} : Nat := {big(hmask)}\n'
+        blk += SO + f'theorem cb0_{g} : chk [] rt_b 0 {L} 1 hmb0_{g} {ph} = false := by decide +kernel\n'
+    ml = '[' + ', '.join(f'(hmb0_{g}, {ph})' for g, (_, ph) in enumerate(masks)) + ']'
+    blk += SO + f'theorem cfb0 : mFull {ml} = true := by decide +kernel\n'
+    blk += f'lemma cxb0 : ∃ M : List (ℕ × ℕ), mFull M = true ∧ ∀ p ∈ M, chk [] rt_b 0 {L} 1 p.1 p.2 = false := by\n'
+    blk += f'  refine ⟨{ml}, cfb0, fun p hp => ?_⟩\n  simp only [List.mem_cons, List.not_mem_nil, or_false] at hp\n'
+    if G > 1: blk += '  rcases hp with ' + ' | '.join(['h'] * G) + '\n'
+    else: blk += '  have h := hp\n'
+    blk += ''.join(f'  · subst h; exact cb0_{g}\n' for g in range(G))
+    blk += 'lemma iroot_one {S : Finset ℕ}\n'
+    blk += f'    (hS : (S : Set ℕ) ⊆ C (mz 0) (WZ [] 0)) (hl : Live Z0 (mz 0) (tz 0) {L} 1 S) : False :=\n'
+    blk += f'  imp_of_live (L := {L + 1}) (Or.inl rfl) root_pb (by norm_num) ir_b (by omega) hS hl (fun q hq => iroot q hq) (Or.inr cxb0)\n'
+    t = t[:i0] + blk + t[i1:]
+    fx = ' || '.join(f'(x {a} && x {b})' for a, b in E)
+    fb = ' || '.join(f'(x{a} && x{b})' for a, b in E)
+    ef = None
+    for a, b in E:
+        term = f'(rawP.getD {a} 0 &&& rawP.getD {b} 0)'; ef = term if ef is None else f'({ef} ||| {term})'
+    sub_line('def f (x : Fin 8 → Bool) : Bool := ', f'def f (x : Fin 8 → Bool) : Bool := {fx}')
+    sub_line('def EF : ℕ := ', f'def EF : ℕ := {ef}')
+    gl = ', '.join(f'⟨.{op}, [{a}, {b}]⟩' for op, a, b in gates)
+    sub_line('def monotoneWitness : List Gate := ', f'def monotoneWitness : List Gate := [{gl}]')
+    sub_line('  rcases hg with rfl | ', '  rcases hg with ' + ' | '.join(['rfl'] * m) + ' <;> simp')
+    ttF = sum(1 << x for x in range(256) if fval(E, x))
+    sub_line('def ttF : ℕ := ', f'def ttF : ℕ := {big(ttF)}')
+    sub_line('    ttF.testBit (ttE x0 x1 x2 x3 x4 x5 x6 x7) = (', f'    ttF.testBit (ttE x0 x1 x2 x3 x4 x5 x6 x7) = ({fb}) := by')
+    sub_line('theorem onWitEx : (ex ttM monotoneWitness ttV).getD ', f'theorem onWitEx : (ex ttM monotoneWitness ttV).getD {outw} 0 = ttF := by')
+    sub_line('    Circuit.eval ⟨monotoneWitness, ', f'    Circuit.eval ⟨monotoneWitness, {outw}⟩ (List.ofFn x) = f x := by')
+    sub_line('    (ttV.map fun v => v.testBit (ttE (x 0) (x 1) (x 2) (x 3) (x 4) (x 5) (x 6) (x 7)))).getD ',
+             f'    (ttV.map fun v => v.testBit (ttE (x 0) (x 1) (x 2) (x 3) (x 4) (x 5) (x 6) (x 7)))).getD {outw} false) = f x')
+    old_flat = re.search(r'theorem postedGraphCorrect : ∀ x : Fin 8 → Bool, f x = decide \(∃ i < \(\[([0-9, ]+)\] : List ℕ\)', t).group(1)
+    lines = t.split('\n')
+    for i, l in enumerate(lines):
+        if l.startswith('theorem postedGraphCorrect : '): lines[i] = l.replace('[' + old_flat + ']', '[' + flat + ']')
+    t = '\n'.join(lines)
+    sub_line('  · have hge : ', f'  · have hge : {m} ≤ gates.length := by')
+    sub_line('      by_cases hlt2 : gates.length < ', f'      by_cases hlt2 : gates.length < {L}')
+    sub_line('      · have heq : gates.length = ', f'      · have heq : gates.length = {L} := by omega')
+    sub_line('    have hw : monotoneWitness.length = ', f'    have hw : monotoneWitness.length = {m} := rfl')
+    sub_line('    exact ⟨monotoneWitness, ', f'    exact ⟨monotoneWitness, {outw}, monotoneWitnessBasis, by omega, fun x => (monotoneWitnessCorrect x).trans (postedGraphCorrect x)⟩')
+    i0 = t.index('theorem onFinal : ') + len('theorem onFinal : '); i1 = t.index(' := by\n  intro gates o hfit hone hev', i0)
+    t = t[:i0] + stmt + t[i1:]
+    i0 = t.index(f'theorem PEqualNP.Outside.{TEMPLATE15_ID} : ') + len(f'theorem PEqualNP.Outside.{TEMPLATE15_ID} : '); i1 = t.index(f' :=\n  PEqualNP.Outside.{TEMPLATE15_ID}.onFinal', i0)
+    t = t[:i0] + stmt + t[i1:]
+    t = t.replace(TEMPLATE15_ID, step.replace('-', '_'))
+    hdr = ('import PEqualNP.Defs\n\n-- The whole proof text is that of the merged ' + TEMPLATE15_ID + ' (easonyu42; same repository, Apache-2.0).\n'
+           '-- Only the data of this graph was computed anew: the rows, the tables of sub-bounds, the witness, and the way\n'
+           '-- the tables and the root check are cut into pieces.\n')
+    t = t.replace('import PEqualNP.Defs\n', hdr, 1)
+    return t
+
 def build(step, stmt, secs=20.0, seed=1, log=print):
     p = parse(stmt)
     if not p: return None
@@ -166,17 +328,47 @@ def build(step, stmt, secs=20.0, seed=1, log=print):
     def lower(Z):
         # deleting a vertex that still has an edge removes at least one gate of an AND/OR circuit
         return max(size[tuple(sorted(Z + (v,)))] + (1 if deg(v, Z) else 0) for v in V if v not in Z)
+    # A table entry is a lower bound that Lean checks, and the check of an entry of 13 or more for a seven-vertex
+    # part costs more memory than this machine has.  The merged 15-gate files claim at most 12 there, which is
+    # enough for the root search; the same cap is used here (a part is searched only up to 11 gates: when no
+    # circuit that small is found, 12 is claimed).
+    CAP1 = 12
     for d in (2, 1):
         for Z in itertools.combinations(V, d):
-            size[Z] = c(Z, lower(Z))
+            lo = lower(Z)
+            if d == 1 and lo >= CAP1: size[Z] = CAP1; continue
+            k, _, _ = mono(E, [v for v in V if v not in Z], lo, CAP1 - 1 if d == 1 else 15, secs, shaped=True)
+            if k is None and d == 1: k = CAP1
+            size[Z] = k
             if size[Z] is None: log('no circuit found for the graph minus', Z); return None
-    m, gates, outw = mono(E, V, lower(()), 16, max(secs, 40), shaped=True)
-    if m is None: log('no circuit found for the whole graph'); return None
+            if d == 1 and size[Z] > lo:
+                # the three-layer shape can be a gate above the least circuit on the densest graphs: the five-layer
+                # patterns are tried one gate below it (a bound that is too high would make the file fail)
+                k = size[Z] - 1
+                if k >= 8 and mono5(E, [v for v in V if v not in Z], k, 8.0)[0]:
+                    log('minus', Z, ': a five-layer circuit of', k, 'gates, below the three-layer', size[Z]); size[Z] = k
+    heavy = bool(os.environ.get('GEN8K_HEAVY'))      # the quick look found no three-layer circuit of 14 gates
+    m = None
+    for k in range(max(lower(()), 14 if heavy else 1), 16):
+        if k >= 14 and heavy:
+            # the five-layer patterns first (they find the circuits the shape misses), then the shape at 15
+            m, gates, outw = mono5(E, V, k, 20.0)
+            if m is None and k == 15: m, gates, outw = mono(E, V, k, k, 10, shaped=True)
+        else:
+            m, gates, outw = mono(E, V, k, k, 10 if k >= 13 else secs, shaped=True)
+            if m is None and k >= 12: m, gates, outw = mono5(E, V, k, 20.0)
+        if m: break
+    if m is None: log('no circuit of at most 15 gates found for the whole graph'); return None
     log(f'sizes: whole graph {m}; minus one vertex {[size[(v,)] for v in V]}; searches took {time.time() - t0:.0f} s; rows {NN}')
     L = m - 1
     def tab(d):
         ent = [(sum(1 << v for v in Z), size[Z]) for Z in itertools.combinations(V, d) if size[Z] >= 1]
         return '[' + ', '.join(f'({a}, {b})' for a, b in sorted(ent)) + ']'
+    if m == 15 or os.environ.get('GEN8K_T15'):
+        if m > 15: log('more than 15 gates: beyond both templates'); return None
+        ents = {d: sorted((sum(1 << v for v in Z), size[Z]) for Z in itertools.combinations(V, d) if size[Z] >= 1) for d in (1, 2, 3)}
+        t = render15(step, stmt, flat, E, m, gates, outw, ents, NN, [AA, HX, HY] + raw + [TG], segsX, segsY)
+        return t, dict(m=m, L=L, NN=NN, sizes={''.join(map(str, Z)): s for Z, s in size.items()})
     t = template()
     def sub_line(prefix, new, count=1):
         nonlocal t
