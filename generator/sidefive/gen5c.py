@@ -27,9 +27,63 @@ def parse(stmt):
     if not (int(m.group(5)) == n == int(m.group(7)) and int(m.group(2)) == 2 * n and 2 <= n <= 8): return None
     return m.group(1), int(m.group(3)), int(m.group(6)), n
 
+def notsearch(n, T, k, secs=20, seed=0):
+    """An AND/OR/NOT circuit of exactly k gates (fan-in two; a NOT gate reads one wire) that is right on the n * n
+    inputs with one row and one column on: (gates, output wire), or None (none exists) or 'timeout'."""
+    import subprocess, tempfile
+    N = 2 * n; cells = [(u, v) for u in range(n) for v in range(n)]; R = len(cells)
+    inp = lambda j, r: (cells[r][0] == j) if j < n else (cells[r][1] == j - n)
+    nv = [0]
+    def new():
+        nv[0] += 1; return nv[0]
+    cl = []
+    v = [[new() for _ in range(R)] for _ in range(k)]
+    opA, opO, opN = [new() for _ in range(k)], [new() for _ in range(k)], [new() for _ in range(k)]
+    sa, sb = [], []
+    for g in range(k):
+        cl += [[opA[g], opO[g], opN[g]], [-opA[g], -opO[g]], [-opA[g], -opN[g]], [-opO[g], -opN[g]]]
+        W = N + g; a = [new() for _ in range(W)]; b = [new() for _ in range(W)]; sa.append(a); sb.append(b)
+        cl += [a[:], b[:]]
+        for i in range(W):
+            for j in range(i + 1, W): cl += [[-a[i], -a[j]], [-b[i], -b[j]]]
+        # two-input gates read two different wires, the lower one first; a NOT gate's second selector copies the first
+        for i in range(W):
+            for j in range(i + 1): cl.append([opN[g], -a[i], -b[j]])
+            cl.append([-opN[g], -a[i], b[i]])
+        A = [new() for _ in range(R)]; B = [new() for _ in range(R)]
+        for j in range(W):
+            for r in range(R):
+                for sel, t in ((a[j], A[r]), (b[j], B[r])):
+                    if j < N: cl.append([-sel, t] if inp(j, r) else [-sel, -t])
+                    else: cl += [[-sel, -t, v[j - N][r]], [-sel, t, -v[j - N][r]]]
+        for r in range(R):
+            y, x, z = v[g][r], A[r], B[r]
+            cl += [[-opA[g], y, -x, -z], [-opA[g], -y, x], [-opA[g], -y, z], [-opO[g], -y, x, z], [-opO[g], y, -x], [-opO[g], y, -z],
+                   [-opN[g], y, x], [-opN[g], -y, -x]]
+    for r, (u, w) in enumerate(cells): cl.append([v[k - 1][r] if T >> (n * u + w) & 1 else -v[k - 1][r]])
+    for g in range(k - 1): cl.append([sa[h][N + g] for h in range(g + 1, k)] + [sb[h][N + g] for h in range(g + 1, k)])
+    fd, path = tempfile.mkstemp(suffix='.cnf'); os.close(fd)
+    with open(path, 'w') as f:
+        f.write('p cnf %d %d\n' % (nv[0], len(cl)))
+        for c in cl: f.write(' '.join(map(str, c)) + ' 0\n')
+    try: r = subprocess.run(['cadical', '-q', '-t', str(int(secs)), '--seed=%d' % seed, path], capture_output=True, text=True)
+    finally: os.unlink(path)
+    if r.returncode == 20: return None
+    if r.returncode != 10: return 'timeout'
+    model = {int(x) for line in r.stdout.split('\n') if line.startswith('v') for x in line.split()[1:] if int(x) > 0}
+    gates = []
+    for g in range(k):
+        x = [j for j in range(N + g) if sa[g][j] in model][0]; y = [j for j in range(N + g) if sb[g][j] in model][0]
+        gates.append(('not', x, x) if opN[g] in model else ('and' if opA[g] in model else 'or', x, y))
+    for r, (u, w) in enumerate(cells):           # replayed here before anything is written
+        ws = [inp(j, r) for j in range(N)]
+        for op, x, y in gates: ws.append((not ws[x]) if op == 'not' else (ws[x] and ws[y]) if op == 'and' else (ws[x] or ws[y]))
+        assert ws[-1] == bool(T >> (n * u + w) & 1)
+    return gates, N + k - 1
+
 def render(step, stmt, gates, outw, n=5):
     tag = step.replace('-', '_'); ns = f'PEqualNP.Outside.{tag}_aux'
-    gl = ', '.join(f'⟨{P}.GateOp.{op}, [{a}, {b}]⟩' for op, a, b in gates)
+    gl = ', '.join(f'⟨{P}.GateOp.not, [{a}]⟩' if op == 'not' else f'⟨{P}.GateOp.{op}, [{a}, {b}]⟩' for op, a, b in gates)
     rf = ' | '.join(['rfl'] * len(gates))
     return f'''import Mathlib
 import PEqualNP.Defs
@@ -63,5 +117,10 @@ if __name__ == '__main__':
     # a quick pass by default: the row's own cap only, at most four rectangles, a short search without a shape;
     # SIDE5_FULL=1 asks for the longer search of the promise rows
     r = rowrect2.find(n, n, T, k, secs) if os.environ.get('SIDE5_FULL') else rowrect2.find(n, n, T, k, secs, ks=(k,), qmax=5 if n > 5 else 4, unshaped=2)
+    if not r and kind == 'FanInTwo':
+        # the row allows NOT gates: a search with them (a circuit of AND and OR gates was not found)
+        q = notsearch(n, T, k, max(secs, 15))
+        if isinstance(q, tuple): r = (q[0], q[1], f'{k} gates with NOT')
+        elif q is None: print(f'no AND/OR/NOT circuit of {k} gates exists (the opposite row is the true one)'); sys.exit(1)
     if not r: print(f'no circuit of at most {k} gates found in the time'); sys.exit(1)
     open(out, 'w').write(render(step, stmt, r[0], r[1], n)); print(r[2], 'for the cap', k, '|', kind); sys.exit(0)
