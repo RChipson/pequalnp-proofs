@@ -116,7 +116,13 @@ if __name__ == '__main__':
     if k < 1: print('a cap of 0 gates: not handled'); sys.exit(1)
     # a quick pass by default: the row's own cap only, at most four rectangles, a short search without a shape;
     # SIDE5_FULL=1 asks for the longer search of the promise rows
-    r = rowrect2.find(n, n, T, k, secs) if os.environ.get('SIDE5_FULL') else rowrect2.find(n, n, T, k, secs, ks=(k,), qmax=5 if n > 5 else 4, unshaped=2)
+    # The likeliest number of rectangles first: the number of different non-empty rows (or columns, if fewer), which
+    # is what the plain construction uses; then one fewer, then one more.
+    rows_ = {tuple(T >> (n * u + v) & 1 for v in range(n)) for u in range(n)} - {tuple([0] * n)}
+    cols_ = {tuple(T >> (n * u + v) & 1 for u in range(n)) for v in range(n)} - {tuple([0] * n)}
+    q0 = max(1, min(len(rows_), len(cols_)))
+    r = (rowrect2.find(n, n, T, k, secs) if os.environ.get('SIDE5_FULL') else
+         rowrect2.find(n, n, T, k, secs, ks=(k,), unshaped=2, qs=[q0, q0 - 1, q0 + 1, q0 - 2]))
     if not r and kind == 'FanInTwo':
         # the row allows NOT gates: a search with them (a circuit of AND and OR gates was not found)
         q = notsearch(n, T, k, max(secs, 15))

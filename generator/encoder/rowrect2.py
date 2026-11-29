@@ -14,7 +14,8 @@ HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE); sys
 from msynth import search
 import auto_respond as A
 
-def find(n, mm, mask, bar, secs=20, ks=None, qmax=None, unshaped=3):
+def find(n, mm, mask, bar, secs=20, ks=None, qmax=None, unshaped=3, qs=None):
+    # qs: the numbers of rectangles to try, in this order (instead of 1, 2, 3, ...)
     # ks: the sizes tried with the rectangle shapes (default bar, bar - 1, bar - 2); qmax: the most rectangles tried;
     # unshaped: the time for the last search without a shape, in multiples of secs (0: none)
     prom = [((1 << u) | (1 << (n + v)), mask >> (mm * u + v) & 1) for u in range(n) for v in range(mm)]
@@ -29,7 +30,8 @@ def find(n, mm, mask, bar, secs=20, ks=None, qmax=None, unshaped=3):
         return True
     for k in (ks or (bar, bar - 1, bar - 2)):
         if k < 1: continue
-        for q in range(1, min(k // 2 + 1, qmax or 99) + 1):
+        for q in (qs or range(1, min(k // 2 + 1, qmax or 99) + 1)):
+            if q < 1 or q > k // 2 + 1: continue
             pp = k - 2 * q + 1
             if pp < 0: break
             def extra(L, pp=pp, q=q, k=k):
