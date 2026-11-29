@@ -319,6 +319,7 @@ if SIX:
     # row is taken from the desk by name BEFORE the proof is built (next --unit), so that it is ours alone while the
     # file is generated and compiled; a row whose file does not compile here is handed back at once.
     while time.time() < T_END:
+        if os.path.exists(f'/tmp/sweep_stop_{FAM}'): log('asked to stop (stop file); ending cleanly'); break
         if len(held()) >= 5: time.sleep(5); continue
         if K15 or S5: retry_ready()
         g = claim(free_rows())
@@ -347,8 +348,11 @@ if SIX:
                                '--jq', '[.items[] | select(.title == "' + want + '")] | length'], capture_output=True, text=True).stdout.strip()
         if seen not in ('0', ''):
             log('left alone', want, '| a pull request for it is already waiting'); continue
-        try: proof_only = (K15 or S5) and time.time() < float(open('/tmp/desk_proof_only_until').read())
-        except Exception: proof_only = False
+        def _until(f):
+            try: return float(open(f).read())
+            except Exception: return 0
+        # (the same while a "new steps later" pause from the desk is running: it does not cover finished proofs)
+        proof_only = (K15 or S5) and time.time() < max(_until('/tmp/desk_proof_only_until'), _until('/tmp/desk_paused_until'))
         if proof_only:
             # The desk has said that new steps wait while our pull requests stand in a long check queue, and that
             # a finished proof can still be sent (have=proof): the file is compiled and offered that way.
@@ -363,7 +367,7 @@ if SIX:
         m = re.search(r'^STEP\s+(L-[a-z]+-\d+)', r.stdout, re.M)
         if not m:
             log('not leased', want, '|', r.stdout.strip().split('\n')[-1][:160])
-            if 'PAUSED' in r.stdout: time.sleep(60)
+            if 'PAUSED' in r.stdout and ('rate limit' in r.stdout or not (K15 or S5)): time.sleep(60)
             elif K15 or S5:
                 # the desk does not hand this row out by name just now (it was handed back within the hour, or its
                 # twin is out).  The file is ready: it is compiled, and a proof that compiles is leased with
