@@ -370,7 +370,9 @@ def send_proved(step, src, stmt):
     if r.returncode == 120: log('STOPPED by the project:', r.stdout.strip()[:200]); sys.exit(0)
     m = re.search(r'^STEP\s+(L-[a-z]+-\d+)', r.stdout, re.M)
     if not m or m.group(1) != step:
-        log('not leased', step, '|', r.stdout.strip().split('\n')[-1][:160])
+        log('not leased', step, '|', ' '.join(r.stdout.split())[-160:])
+        # (the desk could not answer, 500 or 503: the proof is offered again in half a minute)
+        if 'desk answered 5' in r.stdout: open(f'/tmp/desk_retry_{step}', 'w').write(str(time.time() + 30))
         if m: subprocess.run(['python3', 'generator/desk.py', 'release', m.group(1), 'other'], capture_output=True, text=True)
         if 'PAUSED' in r.stdout: time.sleep(60)
         return False
@@ -404,7 +406,6 @@ def retry_ready():
         # A row on the list without an offerable flag is listed but not opened by the desk yet ("That step is not
         # open"): its proof waits here, without a call, until the list shows the flag.
         lg = ALLG.get(step)
-        if lg is not None and lg.get('offerable_now') is None and str(lg.get('pr_open', '0')) in ('0', 'None'): continue
         if lg is not None and str(lg.get('pr_open', '0')) not in ('0', 'None'):
             try: os.replace(src, src + '.gone'); log('kept proof of', step, ': a pull request is already waiting (the list); dropped')
             except FileNotFoundError: pass
@@ -471,8 +472,12 @@ if SIX:
         if FAM == 'six' and g.get('offerable_now') is None:
             # listed, but not opened by the desk yet: the proof is made now and waits (retry_ready sends it the
             # moment the list shows the row as open)
+            # (29 Nov, late: while the desk is loading thousands of new rows the list carries no flags at all, and
+            # such rows are handed out all the same.  So the proof is made first and offered at once; if the desk
+            # does not hand the step over, the proof is kept and offered again.)
             out, why = build_six(want, stmt, ready)
-            if out: stash(want, out, stmt); log('made for a step not open yet', want, '|', str(why)[-120:])
+            if out:
+                if not send_proved(want, out, stmt): stash(want, out, stmt); log('kept for later', want, '|', str(why)[-100:])
             else: log('no proof for', want, '|', str(why)[:200])
             continue
         def _until(f):
