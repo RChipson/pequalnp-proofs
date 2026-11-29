@@ -155,8 +155,21 @@ def six_file_new(step, stmt):
     # the larger six-input functions: the chunked search for 10 or 11 gates (gen6k.py), the table engine for 12 (gen6t.py)
     d = f'{S}/desk/six/k'; os.makedirs(d, exist_ok=True)
     sf = f'{d}/stmt_{step}.txt'; open(sf, 'w').write(stmt); out = f'{d}/{step.replace("-", "_")}.lean'
-    for cmd in (['python3', 'generator/sixinput/gen6k.py', step, sf, out], ['python3', 'generator/sixinput/gen6t.py', step, sf, out, '1', '12', '12']):
-        try: r = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
+    # a proof of this very statement made and compiled ahead of the posting (generator/sixinput/ahead.py)
+    try:
+        sys.path.insert(0, '/home/user/pequalnp-proofs/generator/sixinput')
+        import ahead
+        k = ahead.for_step(stmt, step)
+        if k:
+            open(out, 'w').write(k[0])
+            return out, 'made ahead ' + str(k[1].get('facts', ''))[-70:] + ' | compiled ahead: ' + str(k[1].get('compile', ''))
+    except Exception:
+        pass
+    # 10 gates and fewer by gen6k.py (its quick pass); 11 and 12 gates by the table engine (an 11-gate file of the
+    # other kind takes seven minutes to compile)
+    for cmd, env in ((['python3', 'generator/sixinput/gen6k.py', step, sf, out], dict(os.environ, GEN6K_EASY='1')),
+                     (['python3', 'generator/sixinput/gen6t.py', step, sf, out, '1', '11', '12'], None)):
+        try: r = subprocess.run(cmd, capture_output=True, text=True, timeout=900, env=env)
         except subprocess.TimeoutExpired: continue
         if r.returncode == 0:
             ok, last = capped(out)
