@@ -76,6 +76,25 @@ def free_rows():
     return [g for g in gaps if g.get('title', '').startswith(FAMILY) and str(g.get('pr_open', '0')) in ('0', 'None')
             and (K15 or S5 or (g.get('offerable_now') and not g.get('held_now')))]
 
+def pr_seen(step):
+    # How many pull requests upstream carry this step in their title, as text: '0', '1', ... or '' when GitHub
+    # would not say.  GitHub allows 30 searches a minute for all copies together, and past that it answers with
+    # an error text; so the calls are spaced under one lock, and only a plain number counts as an answer.
+    for attempt in range(6):
+        with open('/tmp/gh_search.lock', 'a+') as f:
+            fcntl.flock(f, fcntl.LOCK_EX); f.seek(0)
+            try: last = float(f.read().strip() or 0)
+            except Exception: last = 0
+            wait = last + 2.4 - time.time()
+            if wait > 0: time.sleep(wait)
+            r = subprocess.run(['gh', 'api', '-X', 'GET', 'search/issues', '-f', f'q=repo:open-goat/pequalnp-proofs is:pr in:title {step}',
+                                '--jq', '[.items[] | select(.title | startswith("' + step + '"))] | length'], capture_output=True, text=True)
+            f.seek(0); f.truncate(); f.write(str(time.time())); f.flush()
+        out = r.stdout.strip()
+        if r.returncode == 0 and out.isdigit(): return out
+        time.sleep(20)
+    return ''
+
 def claim(rows):
     # one row no copy has asked for yet; the choice is recorded under a lock so that two copies never take the same
     with open(TRIED, 'a+') as f:
@@ -311,8 +330,7 @@ def retry_ready():
         with open(TRIED + '.retry', 'a+') as lk:
             fcntl.flock(lk, fcntl.LOCK_EX)
             if not os.path.exists(src): continue
-            seen = subprocess.run(['gh', 'api', '-X', 'GET', 'search/issues', '-f', f'q=repo:open-goat/pequalnp-proofs is:pr in:title {step}',
-                                   '--jq', '[.items[] | select(.title | startswith("' + step + '"))] | length'], capture_output=True, text=True).stdout.strip()
+            seen = pr_seen(step)
             if seen not in ('0', ''):
                 log('kept proof of', step, ': a pull request is already waiting; dropped'); os.replace(src, src + '.gone'); continue
             ok = send_proved(step, src, open(src + '.stmt').read())
@@ -352,8 +370,7 @@ if SIX:
         if SEARCH or (SIX and not K15 and not S5):
             # GitHub is asked first here: on these rows other teams' pull requests arrive within minutes, and a
             # search of up to two minutes for a row that is already answered is wasted
-            seen0 = subprocess.run(['gh', 'api', '-X', 'GET', 'search/issues', '-f', f'q=repo:open-goat/pequalnp-proofs is:pr in:title {want}',
-                                    '--jq', '[.items[] | select(.title | startswith("' + want + '"))] | length'], capture_output=True, text=True).stdout.strip()
+            seen0 = pr_seen(want)
             if seen0 not in ('0', ''):
                 log('left alone', want, '| a pull request for it is already waiting (asked before the search)'); continue
         ready = gen_six(want, stmt)
@@ -363,8 +380,7 @@ if SIX:
             elif not THREE: open('/tmp/sweep_six_slow.txt', 'a').write(want + '\n'); log('left alone', want, '| no circuit of 10, 11 or 12 gates found in the quick look')
             continue
         # the public list runs minutes behind: GitHub is asked whether a pull request for this row is already waiting
-        seen = subprocess.run(['gh', 'api', '-X', 'GET', 'search/issues', '-f', f'q=repo:open-goat/pequalnp-proofs is:pr in:title {want}',
-                               '--jq', '[.items[] | select(.title | startswith("' + want + '"))] | length'], capture_output=True, text=True).stdout.strip()
+        seen = pr_seen(want)
         if seen not in ('0', ''):
             log('left alone', want, '| a pull request for it is already waiting'); continue
         def _until(f):
