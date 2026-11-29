@@ -107,7 +107,10 @@ def claim(rows):
             # every team has passed over
             rows.sort(key=lambda g: (str(g.get('posted_at') or ''), g['id']), reverse=True)
             # the search rows: any free row, so that we collide less with teams that go through the list in order
-            g = random.choice(rows if SEARCH else rows[:24])
+            # a fresh batch (posted in the last three hours): any of its rows, because other teams work through
+            # it from the newest id down and the top of the list is answered within a minute
+            fresh = [g for g in rows if str(g.get('posted_at') or '') > time.strftime('%Y-%m-%dT%H:%M', time.gmtime(time.time() - 3 * 3600))]
+            g = random.choice(rows if SEARCH else (fresh if len(fresh) > 24 else rows[:24]))
         else:
             ne = lambda g: len(re.findall(r'\d-\d', g.get('title', '')))
             if K15:
@@ -346,7 +349,7 @@ if SIX:
         want = g['id']; stmt = (g.get('statement') or '').strip()
         # the data and the file are made now (searches outside Lean, about a minute); the compile, which is the
         # proof being checked, comes after the row is taken
-        if SEARCH:
+        if SEARCH or (SIX and not K15 and not S5):
             # GitHub is asked first here: on these rows other teams' pull requests arrive within minutes, and a
             # search of up to two minutes for a row that is already answered is wasted
             seen0 = subprocess.run(['gh', 'api', '-X', 'GET', 'search/issues', '-f', f'q=repo:open-goat/pequalnp-proofs is:pr in:title {want}',
