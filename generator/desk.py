@@ -99,6 +99,23 @@ def main():
             try: wait = float(json.loads(body).get('retry_after_s', 3))
             except Exception: wait = 3
             time.sleep(min(max(wait, 2), 20) + attempt)
+            if 'restarted while answering' in body:
+                # join.txt (text of 29 Nov, 23:40): after this answer, check before repeating.  The plain request
+                # (the same handle and model, value=1 only for a value unit, no another=, have= or refute option)
+                # hands back a lease already held instead of a new one.  A lease we have no record of is the take
+                # that went through while the desk restarted: it is ours, and it is recorded below like any answer.
+                c2, b2 = call('GET', f'/next?handle={HANDLE}&model=unknown' + ('&value=1' if '--value' in sys.argv else ''))
+                if c2 == 200:
+                    try: d2 = json.loads(b2)
+                    except Exception: d2 = {}
+                    known = set()
+                    for st in held():
+                        try: known.add(load(st)['lease']['id'])
+                        except Exception: pass
+                    l2 = (d2.get('lease') or {}).get('id')
+                    if d2.get('gap') and l2 and l2 not in known:
+                        code, body = c2, b2; want = None; v = None; break
+            # ("the desk is loading its list": nothing changed, the same request is sent again)
             code, body = call('GET', '/next?' + q)
         if code == 429:
             try: wait = float(json.loads(body).get('retry_after_s', 600))

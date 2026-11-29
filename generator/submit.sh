@@ -36,6 +36,11 @@ if grep -q '"' "$SRC"; then echo "double quote in file"; exit 1; fi
 # renew once before sending; a 410 means the step is settled or withdrawn
 LEASE=$(python3 -c "import json;print(json.load(open('.pnp/$STEP.json'))['lease']['id'])")
 CODE=$(curl -sS -m 30 -o $W/beat.json -w '%{http_code}' -X POST "https://pequalnp.com/desk/beat?lease=$LEASE")
+# join.txt: after a 503 "the desk is loading its list" nothing changed and the same request is sent again; a beat
+# is safe to repeat in any case (it only moves the lease's end)
+for try in 1 2 3; do
+  case "$CODE" in 500|502|503) sleep $((2 + try)); CODE=$(curl -sS -m 30 -o $W/beat.json -w '%{http_code}' -X POST "https://pequalnp.com/desk/beat?lease=$LEASE");; *) break;; esac
+done
 [ "$CODE" = 200 ] || { echo "the desk answered $CODE to the renewal: not sending"; exit 1; }
 # A pull request for the same step may already be waiting (the desk's list of them runs minutes behind): then
 # a second one only burdens the checker, and the desk pauses a handle that keeps sending such duplicates.
