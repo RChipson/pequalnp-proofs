@@ -180,7 +180,9 @@ def eight_file(step, stmt):
     pf = f'{S}/desk/onenot8k/probe_{step}.txt'; os.makedirs(os.path.dirname(pf), exist_ok=True); open(pf, 'w').write(stmt)
     pr = subprocess.run(['python3', 'generator/onenot8k/gen8k.py', '--probe', pf, '8'], capture_output=True, text=True)
     if pr.returncode != 0 and 'PROBE' in pr.stdout:
-        return None, 'no circuit of 14 gates in the quick look: a graph of 15 gates or more, beyond this machine'
+        # noted for the sweep that builds 15-gate files ahead of taking the row (sweep.py --family k15)
+        open('/tmp/sweep_heavy.txt', 'a').write(step + '\n')
+        return None, 'no circuit of 14 gates in the quick look: a graph of 15 gates or more, left to the 15-gate sweep'
     out, why = six_file(step, stmt, 'generator/onenot8k/gen8k.py', 'onenot8k')
     if out: return out, why
     log('dense eight-vertex generator, no file for', step, ':', str(why)[-300:].replace('\n', ' '))

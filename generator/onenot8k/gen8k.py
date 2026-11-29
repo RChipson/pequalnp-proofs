@@ -110,7 +110,8 @@ def mono5(E, vs, k, secs=30.0, procs=3):
     """A circuit of exactly k gates in one of the five-layer patterns, searched side by side; (k, gates, out) or Nones."""
     import multiprocessing
     with multiprocessing.Pool(procs) as pool:
-        for res in pool.imap_unordered(_one5, [(E, vs, c, secs) for c in combos5(k)]):
+        # the two patterns seen in merged files come first and get three times the time
+        for res in pool.imap_unordered(_one5, [(E, vs, c, secs * (3 if i < 2 else 1)) for i, c in enumerate(combos5(k))]):
             if res: pool.terminate(); return res
     return None, None, None
 
@@ -292,6 +293,14 @@ def build(step, stmt, secs=20.0, seed=1, log=print):
     p = parse(stmt)
     if not p: return None
     E, flat = p; V = list(range(8)); pc = lambda s: bin(s).count('1')
+    heavy = bool(os.environ.get('GEN8K_HEAVY'))      # the quick look found no three-layer circuit of 14 gates
+    top = int(os.environ.get('GEN8K_TOP', '15'))     # 16: also graphs of 16 gates (the text allows a root bound of 16)
+    pre = (None, None, None)
+    if heavy:
+        # the 15-gate circuit first: without one the row is left at once (the tables take minutes to compute)
+        pre = mono5(E, V, 15, 25.0)
+        if pre[0] is None: pre = mono(E, V, 15, 15, 10, shaped=True)
+        if pre[0] is None and top < 16: log('no circuit of 15 gates found in the first look'); return None
     true_pts = [s for s in range(256) if fval(E, s)]; indep = [s for s in range(256) if not fval(E, s)]
     mis = [s for s in indep if all(fval(E, s | 1 << v) for v in V if not s >> v & 1)]
     edges = sorted((1 << a) | (1 << b) for a, b in E)
@@ -347,13 +356,13 @@ def build(step, stmt, secs=20.0, seed=1, log=print):
                 k = size[Z] - 1
                 if k >= 8 and mono5(E, [v for v in V if v not in Z], k, 8.0)[0]:
                     log('minus', Z, ': a five-layer circuit of', k, 'gates, below the three-layer', size[Z]); size[Z] = k
-    heavy = bool(os.environ.get('GEN8K_HEAVY'))      # the quick look found no three-layer circuit of 14 gates
     m = None
-    for k in range(max(lower(()), 14 if heavy else 1), 16):
+    for k in range(max(lower(()), 14 if heavy else 1), top + 1):
         if k >= 14 and heavy:
-            # the five-layer patterns first (they find the circuits the shape misses), then the shape at 15
+            if k == 15 and pre[0]: m, gates, outw = pre; break
+            # the five-layer patterns first (they find the circuits the shape misses), then the shape from 15 on
             m, gates, outw = mono5(E, V, k, 20.0)
-            if m is None and k == 15: m, gates, outw = mono(E, V, k, k, 10, shaped=True)
+            if m is None and k >= 15: m, gates, outw = mono(E, V, k, k, 10, shaped=True)
         else:
             m, gates, outw = mono(E, V, k, k, 10 if k >= 13 else secs, shaped=True)
             if m is None and k >= 12: m, gates, outw = mono5(E, V, k, 20.0)
@@ -364,8 +373,8 @@ def build(step, stmt, secs=20.0, seed=1, log=print):
     def tab(d):
         ent = [(sum(1 << v for v in Z), size[Z]) for Z in itertools.combinations(V, d) if size[Z] >= 1]
         return '[' + ', '.join(f'({a}, {b})' for a, b in sorted(ent)) + ']'
-    if m == 15 or os.environ.get('GEN8K_T15'):
-        if m > 15: log('more than 15 gates: beyond both templates'); return None
+    if m >= 15 or os.environ.get('GEN8K_T15'):
+        if m > 16: log('more than 16 gates: beyond both templates'); return None
         ents = {d: sorted((sum(1 << v for v in Z), size[Z]) for Z in itertools.combinations(V, d) if size[Z] >= 1) for d in (1, 2, 3)}
         t = render15(step, stmt, flat, E, m, gates, outw, ents, NN, [AA, HX, HY] + raw + [TG], segsX, segsY)
         return t, dict(m=m, L=L, NN=NN, sizes={''.join(map(str, Z)): s for Z, s in size.items()})
