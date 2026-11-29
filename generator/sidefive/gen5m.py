@@ -45,8 +45,9 @@ def build(step, stmt, secs=60):
     # 128 pairs (true cell, false cell): every pair when there are at most 128, each cell as evenly as possible
     pairs = [(t, f) for t in tr for f in fa]
     if len(pairs) > 128:
-        step_ = len(pairs) / 128.0; pairs = [pairs[int(i * step_)] for i in range(128)]
-        assert {t for t, _ in pairs} == set(tr) and {f for _, f in pairs} == set(fa)
+        # more pairs than places: each true cell in turn, the false cells stepping along, so that every cell appears
+        pairs = [(tr[i % len(tr)], fa[(i + i // len(tr)) % len(fa)]) for i in range(128)]
+        if {t for t, _ in pairs} != set(tr) or {f for _, f in pairs} != set(fa): return 1, 'the pairs do not cover every cell'
     pairs = [pairs[i % len(pairs)] for i in range(128)]
     sample = [t for t, _ in pairs] + [f for _, f in pairs]          # samples 0..127 true, 128..255 false
     words = [sum(1 << s for s, c in enumerate(sample) if c[0] == i) for i in range(5)] + [sum(1 << s for s, c in enumerate(sample) if c[1] == i) for i in range(5)]

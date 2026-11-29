@@ -178,8 +178,8 @@ def side5_file(step, stmt):
     d = f'{S}/desk/side5'; os.makedirs(d, exist_ok=True)
     sf = f'{d}/stmt_{step}.txt'; open(sf, 'w').write(stmt); out = f'{d}/{step.replace("-", "_")}.lean'
     neg = stmt.lstrip().startswith('¬')
-    if neg and 'Circuit' in stmt: return None, 'a "no circuit" row: beyond our tools'
-    script = 'generator/sidefive/gen5n.py' if neg else 'generator/sidefive/gen5c.py' if 'Circuit' in stmt else 'generator/sidefive/gen5.py'
+    script = ('generator/sidefive/gen5f.py' if neg and 'FanInTwo C' in stmt else 'generator/sidefive/gen5m.py' if neg and 'Monotone2 C' in stmt else
+              'generator/sidefive/gen5n.py' if neg else 'generator/sidefive/gen5c.py' if 'Circuit' in stmt else 'generator/sidefive/gen5.py')
     try: r = subprocess.run(['python3', script, step, sf, out] + (['8'] if script.endswith('gen5c.py') else []), capture_output=True, text=True, timeout=300)
     except subprocess.TimeoutExpired: return None, 'the search did not end in time'
     if r.returncode != 0 or not os.path.exists(out): return None, r.stdout.strip()[-100:]

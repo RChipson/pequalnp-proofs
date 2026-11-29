@@ -39,6 +39,7 @@ COPY = int(sys.argv[sys.argv.index('--copy') + 1]) if '--copy' in sys.argv else 
 T_END = time.time() + MINUTES * 60
 TRIED = f'/tmp/sweep_tried_{FAM}.txt' if SEARCH or K15 or S5 else '/tmp/sweep_tried_three.txt' if THREE else '/tmp/sweep_tried_six.txt' if SIX else '/tmp/sweep_tried.txt'      # rows already asked for
 LIST = f'{S}/gaps_sweep.json'
+HASPR = set(); TWINPR = set()
 # a later pass over the side-five rows with a longer search keeps its own list of rows tried (SIDE5_PASS=.pass2,
 # with SIDE5_SECS and SIDE5_FULL=1 for the search itself)
 if S5 and os.environ.get('SIDE5_PASS'): TRIED = TRIED[:-4] + os.environ['SIDE5_PASS'] + '.txt'
@@ -68,6 +69,10 @@ def free_rows():
         except Exception: pass
     try: gaps = json.load(open(LIST))['gaps']
     except Exception: return []
+    # rows that already have a pull request, and rows whose opposite row has one (then this row is the false one)
+    global HASPR, TWINPR
+    HASPR = {g['id'] for g in gaps if str(g.get('pr_open', '0')) not in ('0', 'None')}
+    TWINPR = {g.get('twin_of') for g in gaps if g['id'] in HASPR and g.get('twin_of')}
     return [g for g in gaps if g.get('title', '').startswith(FAMILY) and str(g.get('pr_open', '0')) in ('0', 'None')
             and (K15 or S5 or (g.get('offerable_now') and not g.get('held_now')))]
 
@@ -88,8 +93,10 @@ def claim(rows):
             # six-gate "no program" rows (the text of a merged proof).
             def kind(g):
                 t = g.get('title', '')
-                if 'circuit of at most' in t and ': no ' not in t: return 0
+                if 'circuit of at most' in t and ': no ' not in t: return 9 if g['id'] in TWINPR else 0
                 if 'no program of at most 6' in t: return 1
+                # "no circuit" rows (the text of two merged proofs): only while the opposite row has no pull request
+                if 'circuit of at most' in t and ': no ' in t: return 9 if g.get('twin_of') in HASPR else 2
                 return 9
             rows = [g for g in rows if kind(g) < 9]
             if not rows: return None
@@ -160,7 +167,9 @@ def gen_side5(step, stmt):
     d = f'{S}/desk/side5'; os.makedirs(d, exist_ok=True)
     sf = f'{d}/stmt_{step}.txt'; open(sf, 'w').write(stmt)
     out = f'{d}/{step.replace("-", "_")}.lean'
-    script = 'generator/sidefive/gen5n.py' if stmt.lstrip().startswith('¬') else 'generator/sidefive/gen5c.py' if 'Circuit' in stmt else 'generator/sidefive/gen5.py'
+    neg = stmt.lstrip().startswith('¬')
+    script = ('generator/sidefive/gen5f.py' if neg and 'FanInTwo C' in stmt else 'generator/sidefive/gen5m.py' if neg and 'Monotone2 C' in stmt else
+              'generator/sidefive/gen5n.py' if neg else 'generator/sidefive/gen5c.py' if 'Circuit' in stmt else 'generator/sidefive/gen5.py')
     try:
         r = subprocess.run(['python3', script, step, sf, out] + ([os.environ.get('SIDE5_SECS', '6')] if script.endswith('gen5c.py') else []), capture_output=True, text=True, timeout=300)
     except subprocess.TimeoutExpired:
