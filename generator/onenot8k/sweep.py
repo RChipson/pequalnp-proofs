@@ -238,13 +238,16 @@ def gen_six(step, stmt):
         r = Pre(); r.pre = True; r.stdout = 'written: made ahead ' + str(k[1].get('facts', '')) + ' | compiled ahead: ' + str(k[1].get('compile', ''))
         return out, r
     try:
-        r = subprocess.run(['python3', 'generator/sixinput/gen6k.py', step, sf, out], capture_output=True, text=True, timeout=900)
+        # 10 gates and fewer by gen6k.py (its quick pass); 11-gate files of that kind take seven minutes to compile
+        r = subprocess.run(['python3', 'generator/sixinput/gen6k.py', step, sf, out], capture_output=True, text=True, timeout=900,
+                           env=dict(os.environ, GEN6K_EASY='1'))
     except subprocess.TimeoutExpired:
         return None, 'the search for a witness circuit timed out'
     if r.returncode != 0:
-        # no circuit of 10 or 11 gates: the table engine (generator/sixinput/gen6t.py) for a 12-gate function
+        # no circuit of 10 gates: the table engine (generator/sixinput/gen6t.py) for 11 gates (half a minute to
+        # compile) and 12 gates (two and a half minutes)
         try:
-            r = subprocess.run(['python3', 'generator/sixinput/gen6t.py', step, sf, out, '1', '12', '12'], capture_output=True, text=True, timeout=900)
+            r = subprocess.run(['python3', 'generator/sixinput/gen6t.py', step, sf, out, '1', '11', '12'], capture_output=True, text=True, timeout=900)
         except subprocess.TimeoutExpired:
             return None, 'the searches for the tables timed out'
         if r.returncode != 0: return None, (r.stdout + r.stderr).strip()[-200:].replace('\n', ' ')

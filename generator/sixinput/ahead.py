@@ -75,20 +75,25 @@ def busy():
     try: return time.time() - os.path.getmtime('/tmp/six_active') < 150
     except Exception: return False
 
-def one(T, w, log, easy=False):
+def one(T, w, log, mode='full'):
+    """One function: the witness search, the file, the compile.  10-gate functions by gen6k.py (files that compile in
+    20 seconds); 11 and 12 gates by the table engine gen6t.py (11 gates: about 40 seconds in all; 12 gates: about
+    four minutes).  mode easy stops after 11 gates and reports `later`; mode hard starts at the table engine."""
     stmt = statement(T)
     sf = f'{DIR}/w{w}.stmt'; out = f'{DIR}/w{w}_{HOLD_}.lean'
     open(sf, 'w').write(stmt)
     t0 = time.time(); how = 'gen6k'
+    run = lambda cmd, env=None: subprocess.run(cmd, capture_output=True, text=True, timeout=900, cwd=ROOT, env=env)
     try:
-        r = subprocess.run(['python3', f'{ROOT}/generator/sixinput/gen6k.py', HOLD, sf, out], capture_output=True, text=True, timeout=900, cwd=ROOT,
-                           env=dict(os.environ, GEN6K_EASY='1') if easy else None)
-        if r.returncode != 0 and easy:
-            if 'left for the slow pass' in r.stdout: return dict(later=True)
-            return dict(ok=False, why='not this method: ' + r.stdout.strip()[-100:].replace('\n', ' '))
-        if r.returncode != 0:
+        r = None
+        if mode != 'hard':
+            r = run(['python3', f'{ROOT}/generator/sixinput/gen6k.py', HOLD, sf, out], dict(os.environ, GEN6K_EASY='1'))
+            if r.returncode != 0 and 'left for the slow pass' not in r.stdout:
+                return dict(ok=False, why='not this method: ' + r.stdout.strip()[-100:].replace('\n', ' '))
+        if r is None or r.returncode != 0:
             how = 'gen6t'
-            r = subprocess.run(['python3', f'{ROOT}/generator/sixinput/gen6t.py', HOLD, sf, out, '1', '12', '12'], capture_output=True, text=True, timeout=900, cwd=ROOT)
+            r = run(['python3', f'{ROOT}/generator/sixinput/gen6t.py', HOLD, sf, out, '1', '11', '11' if mode == 'easy' else '12'])
+            if r.returncode != 0 and mode == 'easy': return dict(later=True)
     except subprocess.TimeoutExpired:
         return dict(ok=False, why='the searches timed out')
     if r.returncode != 0: return dict(ok=False, why='no circuit of at most 12 gates found: ' + (r.stdout + r.stderr).strip()[-120:].replace('\n', ' '))
@@ -116,10 +121,10 @@ def work(w, minutes, mode='full'):
         T = claim(hard=(mode == 'hard'))
         if T is None: log('the queue is done'); time.sleep(120); continue
         if os.path.exists(f'{DIR}/{T}.json'): continue
-        d = one(T, w, log, easy=(mode == 'easy'))
+        d = one(T, w, log, mode)
         if d.get('later'):
             with open(f'{DIR}/hard.txt', 'a') as hf: hf.write(f'{T}\n')
-            log(hex(T), 'later (no 10-gate circuit found quickly)'); continue
+            log(hex(T), 'later (no circuit of 10 or 11 gates found quickly)'); continue
         json.dump(d, open(f'{DIR}/{T}.json.new', 'w')); os.replace(f'{DIR}/{T}.json.new', f'{DIR}/{T}.json')
         log(hex(T), 'KEPT' if d['ok'] else 'no', d.get('how', ''), d.get('facts', ''), d.get('compile', d.get('why', '')))
     log('over')
