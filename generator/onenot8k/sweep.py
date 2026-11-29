@@ -39,7 +39,7 @@ COPY = int(sys.argv[sys.argv.index('--copy') + 1]) if '--copy' in sys.argv else 
 T_END = time.time() + MINUTES * 60
 TRIED = f'/tmp/sweep_tried_{FAM}.txt' if SEARCH or K15 or S5 else '/tmp/sweep_tried_three.txt' if THREE else '/tmp/sweep_tried_six.txt' if SIX else '/tmp/sweep_tried.txt'      # rows already asked for
 LIST = f'{S}/gaps_sweep.json'
-HASPR = set(); TWINPR = set()
+HASPR = set(); TWINPR = set(); ALLG = {}
 # a later pass over the side-five rows with a longer search keeps its own list of rows tried (SIDE5_PASS=.pass2,
 # with SIDE5_SECS and SIDE5_FULL=1 for the search itself)
 if S5 and os.environ.get('SIDE5_PASS'): TRIED = TRIED[:-4] + os.environ['SIDE5_PASS'] + '.txt'
@@ -70,7 +70,8 @@ def free_rows():
     try: gaps = json.load(open(LIST))['gaps']
     except Exception: return []
     # rows that already have a pull request, and rows whose opposite row has one (then this row is the false one)
-    global HASPR, TWINPR
+    global HASPR, TWINPR, ALLG
+    ALLG = {g['id']: g for g in gaps}
     HASPR = {g['id'] for g in gaps if str(g.get('pr_open', '0')) not in ('0', 'None')}
     TWINPR = {g.get('twin_of') for g in gaps if g['id'] in HASPR and g.get('twin_of')}
     return [g for g in gaps if g.get('title', '').startswith(FAMILY) and str(g.get('pr_open', '0')) in ('0', 'None')
@@ -133,6 +134,11 @@ def claim(rows):
             # rows whose proof was made ahead come before everything else: they can be sent at once
             kt = kept_tables() if FAM == 'six' else set()
             pre = [g for g in rows if title_table(g) in kt] if kt else []
+            if FAM == 'six' and not pre and len(fresh) > 24:
+                # the cheaper functions first (few prime implicants and prime clauses: circuits of 10 or 11 gates,
+                # a minute each; the others need 12 gates and four minutes, or are out of reach)
+                fresh.sort(key=lambda g: weight6(title_table(g)))
+                fresh = fresh[:max(24, len(fresh) // 4)]
             g = random.choice(pre if pre else rows if SEARCH else (fresh if len(fresh) > 24 else rows[:24]))
             if FAM == 'six': open('/tmp/six_active', 'w').write(g['id'])
         else:
@@ -217,6 +223,16 @@ def kept_tables():
 def title_table(g):
     m = re.search(r'with table (\d+) \* 2\^32 \+ (\d+)', g.get('title', ''))
     return (int(m.group(1)) << 32) + int(m.group(2)) if m else None
+
+_w6 = {}
+def weight6(T):
+    # prime implicants plus prime clauses of the six-input function with table T (None: last)
+    if T is None: return 99
+    if T not in _w6:
+        tp = [x for x in range(64) if T >> x & 1]; fp = [x for x in range(64) if not T >> x & 1]
+        _w6[T] = (sum(1 for x in tp if not any(y != x and y & x == y for y in tp))
+                  + sum(1 for x in fp if not any(y != x and y & x == x for y in fp)))
+    return _w6[T]
 
 def gen_six(step, stmt):
     if K15: return gen_k15(step, stmt)
@@ -324,8 +340,8 @@ def send_proved(step, src, stmt):
     free = {g['id']: g for g in free_rows()}
     if step in free and (free[step].get('statement') or '').strip() != stmt:
         log('proved', step, ': the statement on the list differs; left unsent'); return False
-    while len(held()) >= 5: time.sleep(5)
-    time.sleep(3 + COPY)
+    while len(held()) >= 8: time.sleep(3)
+    time.sleep(0.5 * (COPY % 4))
     r = subprocess.run(['python3', 'generator/desk.py', 'next', '--another', '--proof-of', step], capture_output=True, text=True)
     if r.returncode == 120: log('STOPPED by the project:', r.stdout.strip()[:200]); sys.exit(0)
     m = re.search(r'^STEP\s+(L-[a-z]+-\d+)', r.stdout, re.M)
@@ -351,8 +367,8 @@ def stash(step, src, stmt):
     open(dst, 'w').write(open(src).read()); open(dst + '.stmt', 'w').write(stmt)
 def retry_ready():
     if not os.path.isdir(READY): return
-    for f in sorted(os.listdir(READY)):
-        if not f.endswith('.lean'): continue
+    names = [f for f in os.listdir(READY) if f.endswith('.lean')]; random.shuffle(names)
+    for f in names:
         step = f[:-5].replace('_', '-'); src = f'{READY}/{f}'
         try: after = float(open(f'/tmp/desk_retry_{step}').read())
         except Exception: after = 0
@@ -361,8 +377,18 @@ def retry_ready():
             except FileNotFoundError: pass          # another copy dropped it in the same moment
             continue
         if time.time() < after: continue
-        with open(TRIED + '.retry', 'a+') as lk:
-            fcntl.flock(lk, fcntl.LOCK_EX)
+        # A row on the list without an offerable flag is listed but not opened by the desk yet ("That step is not
+        # open"): its proof waits here, without a call, until the list shows the flag.
+        lg = ALLG.get(step)
+        if lg is not None and lg.get('offerable_now') is None and str(lg.get('pr_open', '0')) in ('0', 'None'): continue
+        if lg is not None and str(lg.get('pr_open', '0')) not in ('0', 'None'):
+            try: os.replace(src, src + '.gone'); log('kept proof of', step, ': a pull request is already waiting (the list); dropped')
+            except FileNotFoundError: pass
+            continue
+        # one lock per kept proof, so that the copies send different ones side by side
+        with open(src + '.lk', 'a+') as lk:
+            try: fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError: continue
             if not os.path.exists(src): continue
             seen = pr_seen(step)
             if seen not in ('0', ''):
@@ -418,6 +444,13 @@ if SIX:
         seen = '0' if getattr(ready[1], 'pre', False) else pr_seen(want)
         if seen not in ('0', ''):
             log('left alone', want, '| a pull request for it is already waiting'); continue
+        if FAM == 'six' and g.get('offerable_now') is None:
+            # listed, but not opened by the desk yet: the proof is made now and waits (retry_ready sends it the
+            # moment the list shows the row as open)
+            out, why = build_six(want, stmt, ready)
+            if out: stash(want, out, stmt); log('made for a step not open yet', want, '|', str(why)[-120:])
+            else: log('no proof for', want, '|', str(why)[:200])
+            continue
         def _until(f):
             try: return float(open(f).read())
             except Exception: return 0

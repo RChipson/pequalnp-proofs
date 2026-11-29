@@ -125,7 +125,13 @@ def main():
             ra = d.get('retry_after_s')
             if isinstance(ra, (int, float)) and ra > 0: open(f'/tmp/desk_retry_{v}', 'w').write(str(time.time() + float(ra) + 5))
             # "That step is not open ... Do not send its proof": the caller drops its kept proof
-            if 'not open' in str(d.get('note') or d.get('error') or ''): open(f'/tmp/desk_retry_{v}', 'w').write('9e12')
+            # (a step posted minutes ago gets the same answer until the desk has opened it: for the first twelve
+            # minutes after the first such answer the proof is kept and offered again every 40 seconds)
+            if 'not open' in str(d.get('note') or d.get('error') or ''):
+                first = f'/tmp/desk_notopen_{v}'
+                if not os.path.exists(first): open(first, 'w').write(str(time.time()))
+                young = time.time() - float(open(first).read()) < 720
+                open(f'/tmp/desk_retry_{v}', 'w').write(str(time.time() + 40) if young else '9e12')
             print('not leased:', ' '.join(str(d.get('note') or d.get('error') or 'no reason given').split())[:300],
                   f'[retry after {int(ra)} s]' if isinstance(ra, (int, float)) else ''); return 4
         if not g:

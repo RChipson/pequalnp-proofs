@@ -92,15 +92,19 @@ TREE=$(GIT_INDEX_FILE=$W/index git write-tree)
 COMMIT=$(GIT_AUTHOR_NAME=$WHO GIT_AUTHOR_EMAIL=$MAIL GIT_COMMITTER_NAME=$WHO GIT_COMMITTER_EMAIL=$MAIL git commit-tree $TREE -p $BASE -m "$ID")
 [ "$(git diff --name-only $BASE $COMMIT)" = "$F" ] || { echo "the commit does not hold exactly the one file"; exit 1; }
 git branch -f $ID $COMMIT
+# the proof branch first, outside the lock (several sends push their branches side by side); the request that makes
+# the fork's workflow open the pull request follows under the lock, when the branch is on the fork
+PUSHED=""
+for i in 1 2 3 4; do git push -q origin $ID && { PUSHED=1; break; }; sleep $((2**i)); done
+[ -n "$PUSHED" ] || { echo "the push was refused four times: NOT sent (is there already a branch $ID on the fork?)"; exit 1; }
 # one request at a time from here: the request file is committed in the shared working tree and pushed
 exec 9>/tmp/submit_sh.lock; flock 9
 echo "$ID $LEASE$NOTE" >> generator/pr-requests.txt
 git add generator/pr-requests.txt
 git commit -q -m "Request a pull request for $ID" -m "$TRAILER"
-# both branches in one push: the proof branch, and the request that makes the fork's workflow open the pull request
 PUSHED=""
-for i in 1 2 3 4; do git push -q origin $ID claude/optimistic-ride-tshloe && { PUSHED=1; break; }; sleep $((2**i)); done
-[ -n "$PUSHED" ] || { echo "the push was refused four times: NOT sent (is there already a branch $ID on the fork?)"; exit 1; }
+for i in 1 2 3 4; do git push -q origin claude/optimistic-ride-tshloe && { PUSHED=1; break; }; sleep $((2**i)); done
+[ -n "$PUSHED" ] || { echo "the request could not be pushed four times: the branch $ID is on the fork, the request line is committed here"; exit 1; }
 echo "pushed $ID at $(git rev-parse --short $COMMIT)$NOTE, $(date -u)"
 
 # wait until the desk shows the pull request, then report it.  The lock is given up first; with BG_RELEASE=1
