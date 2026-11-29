@@ -382,7 +382,11 @@ def send_proved(step, src, stmt):
         log(step, ': the leased statement differs or a pull request is already waiting; handed back')
         subprocess.run(['python3', 'generator/desk.py', 'release', step, 'other'], capture_output=True, text=True); return False
     s = subprocess.run(['bash', 'generator/submit.sh', step, src], capture_output=True, text=True, env=dict(ENV, NOCHECK='1', BG_RELEASE='1'))
-    log('SENT', step, '|', pts, 'points |', (s.stdout + s.stderr).strip().split('\n')[-1][:160])
+    last = (s.stdout.strip() or s.stderr.strip()).split('\n')[-1][:160]
+    log('SENT' if 'release of' in last else 'NOT SENT', step, '|', pts, 'points |', last)
+    if 'release of' not in last and os.path.exists(f'.pnp/{step}.json'):
+        # nothing went out (a pull request arrived meanwhile, or the push was refused): the step is handed back
+        subprocess.run(['python3', 'generator/desk.py', 'release', step, 'other'], capture_output=True, text=True)
     return True
 
 READY = f'{S}/desk/{FAM}/ready'
@@ -522,7 +526,7 @@ if SIX:
             out, why = build_six(step, stmt, ready)
         if out and os.path.exists(f'.pnp/{step}.json'):
             s = subprocess.run(['bash', 'generator/submit.sh', step, out], capture_output=True, text=True, env=dict(ENV, NOCHECK='1', BG_RELEASE='1'))
-            last = (s.stdout + s.stderr).strip().split('\n')[-1][:160]
+            last = (s.stdout.strip() or s.stderr.strip()).split('\n')[-1][:160]     # (git's own remarks go to stderr)
             log('SENT' if 'release of' in last else 'NOT SENT', step, '|', pts, 'points |', why, '|', last)
         else:
             rr = subprocess.run(['python3', 'generator/desk.py', 'release', step, 'other'], capture_output=True, text=True)
@@ -567,7 +571,7 @@ while time.time() < T_END:
         out, why = build(step, stmt)
     if out and os.path.exists(f'.pnp/{step}.json'):
         s = subprocess.run(['bash', 'generator/submit.sh', step, out], capture_output=True, text=True, env=dict(ENV, NOCHECK='1', BG_RELEASE='1'))
-        last = (s.stdout + s.stderr).strip().split('\n')[-1][:160]
+        last = (s.stdout.strip() or s.stderr.strip()).split('\n')[-1][:160]
         log('SENT' if 'release of' in last else 'NOT SENT', step, '|', pts, 'points |', why, '|', last)
     else:
         rr = subprocess.run(['python3', 'generator/desk.py', 'release', step, 'other'], capture_output=True, text=True)
