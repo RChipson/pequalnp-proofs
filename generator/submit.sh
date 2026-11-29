@@ -109,14 +109,16 @@ echo "pushed $ID at $(git rev-parse --short $COMMIT)$NOTE, $(date -u)"
 flock -u 9; exec 9>&-
 REASON=submitted; [ "${ID#R-}" != "$ID" ] && REASON=reduced
 wait_and_release() {
-  sleep 15
+  # (GitHub allows 30 searches a minute for all jobs together: during a burst of sends each waiting release asks
+  # only every 40 seconds)
+  sleep 20
   for i in $(seq 1 60); do
-    sleep 15
+    sleep 40
     # our own pull request, not somebody else's on the same step
     if [ "$(gh api -X GET search/issues -f q="repo:open-goat/pequalnp-proofs is:pr author:RChipson in:title $ID" --jq '[.items[] | select(.title == "'$ID'")] | length' 2>/dev/null)" = 1 ]; then
       python3 generator/desk.py release $STEP $REASON; break
     fi
-    [ $i = 60 ] && echo "no pull request seen after 15 minutes: lease NOT released, look at the workflow run"
+    [ $i = 60 ] && echo "no pull request seen after 40 minutes: lease NOT released, look at the workflow run"
   done
 }
 if [ -n "$BG_RELEASE" ]; then

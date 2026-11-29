@@ -58,6 +58,19 @@ def for_step(stmt, step):
     if HOLD in text: return None          # only the underscore form may occur
     return text.replace(HOLD_, step.replace('-', '_')), k[1]
 
+LIST = '/tmp/claude-0/-home-user-pequalnp-proofs/740307a3-5578-556b-b545-0397351cd4f4/scratchpad/gaps_sweep.json'
+_posted = [0, set()]
+def posted():
+    """The tables of the rows on the public list (the copy the sweeps keep fresh): a row already posted is
+    answered by other teams within minutes, so making its proof now would come too late."""
+    if time.time() - _posted[0] > 120:
+        try:
+            txt = open(LIST).read()
+            _posted[1] = {(int(a) << 32) + int(b) for a, b in re.findall(r'six-input f with table (\d+) \* 2\^32 \+ (\d+)', txt)}
+        except Exception: pass
+        _posted[0] = time.time()
+    return _posted[1]
+
 def claim(hard=False):
     """The next table of the queue that no worker has taken yet.  The slow pass has its own queue: the tables the
     quick pass found no 10-gate circuit for."""
@@ -66,9 +79,12 @@ def claim(hard=False):
         fcntl.flock(f, fcntl.LOCK_EX); f.seek(0); done = set(f.read().split())
         try: q = open(f'{DIR}/hard.txt' if hard else f'{DIR}/queue.txt').read().split()
         except Exception: q = []
+        gone = posted()
         for t in q:
             if t not in done:
-                f.write(t + '\n'); f.flush(); return int(t)
+                f.write(t + '\n'); f.flush()
+                if int(t) in gone: continue
+                return int(t)
     return None
 
 def busy():
