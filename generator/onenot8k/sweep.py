@@ -171,7 +171,7 @@ def gen_side5(step, stmt):
     script = ('generator/sidefive/gen5f.py' if neg and 'FanInTwo C' in stmt else 'generator/sidefive/gen5m.py' if neg and 'Monotone2 C' in stmt else
               'generator/sidefive/gen5n.py' if neg else 'generator/sidefive/gen5c.py' if 'Circuit' in stmt else 'generator/sidefive/gen5.py')
     try:
-        r = subprocess.run(['python3', script, step, sf, out] + ([os.environ.get('SIDE5_SECS', '6')] if script.endswith('gen5c.py') else []), capture_output=True, text=True, timeout=300)
+        r = subprocess.run(['python3', script, step, sf, out] + ([os.environ.get('SIDE5_SECS', '14' if 'Fin 6' in stmt else '7')] if script.endswith('gen5c.py') else []), capture_output=True, text=True, timeout=300)
     except subprocess.TimeoutExpired:
         return None, 'the search did not end in time'
     if r.returncode != 0 or not os.path.exists(out): return None, (r.stdout + r.stderr).strip()[-120:].replace('\n', ' ')
