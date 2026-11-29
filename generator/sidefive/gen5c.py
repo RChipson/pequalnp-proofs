@@ -56,6 +56,8 @@ if __name__ == '__main__':
     if not p: print('not a row of this family'); sys.exit(3)
     kind, k, T = p
     if k < 1: print('a cap of 0 gates: not handled'); sys.exit(1)
-    r = rowrect2.find(5, 5, T, k, secs)
+    # a quick pass by default: the row's own cap only, at most four rectangles, a short search without a shape;
+    # SIDE5_FULL=1 asks for the longer search of the promise rows
+    r = rowrect2.find(5, 5, T, k, secs) if os.environ.get('SIDE5_FULL') else rowrect2.find(5, 5, T, k, secs, ks=(k,), qmax=4, unshaped=2)
     if not r: print(f'no circuit of at most {k} gates found in the time'); sys.exit(1)
     open(out, 'w').write(render(step, stmt, r[0], r[1])); print(r[2], 'for the cap', k, '|', kind); sys.exit(0)

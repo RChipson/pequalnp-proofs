@@ -14,7 +14,9 @@ HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE); sys
 from msynth import search
 import auto_respond as A
 
-def find(n, mm, mask, bar, secs=20):
+def find(n, mm, mask, bar, secs=20, ks=None, qmax=None, unshaped=3):
+    # ks: the sizes tried with the rectangle shapes (default bar, bar - 1, bar - 2); qmax: the most rectangles tried;
+    # unshaped: the time for the last search without a shape, in multiples of secs (0: none)
     prom = [((1 << u) | (1 << (n + v)), mask >> (mm * u + v) & 1) for u in range(n) for v in range(mm)]
     R = len(prom); N = n + mm
     incols = [sum(1 << r for r in range(R) if prom[r][0] >> i & 1) for i in range(N)]
@@ -25,9 +27,9 @@ def find(n, mm, mask, bar, secs=20):
             for op, a, b in gates: w.append((w[a] and w[b]) if op == 'and' else (w[a] or w[b]))
             if w[outw] != bool(want): return False
         return True
-    for k in (bar, bar - 1, bar - 2):
+    for k in (ks or (bar, bar - 1, bar - 2)):
         if k < 1: continue
-        for q in range(1, k // 2 + 2):
+        for q in range(1, min(k // 2 + 1, qmax or 99) + 1):
             pp = k - 2 * q + 1
             if pp < 0: break
             def extra(L, pp=pp, q=q, k=k):
@@ -41,7 +43,8 @@ def find(n, mm, mask, bar, secs=20):
                 return cl
             res = search(N, incols, R, [target], k, 'andor', secs, 0, extra)
             if isinstance(res, tuple) and ok(res[0], res[1][0]): return res[0], res[1][0], f'{k} gates, {q} rectangles'
-    res = search(N, incols, R, [target], bar, 'andor', 3 * secs, 0)
+    if not unshaped: return None
+    res = search(N, incols, R, [target], bar, 'andor', unshaped * secs, 0)
     if isinstance(res, tuple) and ok(res[0], res[1][0]): return res[0], res[1][0], f'{bar} gates'
     return None
 

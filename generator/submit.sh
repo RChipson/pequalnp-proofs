@@ -13,8 +13,8 @@
 # Set NOCHECK=1 to skip the local run of the project's checker afterwards.
 set -e
 ID=$1; SRC=$2
-# one submission at a time: the request file is committed in the shared working tree
-exec 9>/tmp/submit_sh.lock; flock 9
+# The checks and the proof commit below touch only this step's own scratch folder and its own branch, so several
+# sends may run side by side; the lock is taken further down, for the request file in the shared working tree.
 S=${SCRATCH:-/tmp/claude-0/-home-user-pequalnp-proofs/740307a3-5578-556b-b545-0397351cd4f4/scratchpad}
 cd /home/user/pequalnp-proofs
 case "$ID" in
@@ -65,7 +65,9 @@ if git cat-file -e $BASE:STOP 2>/dev/null; then echo "STOPPED by a notice on the
 if git cat-file -e $BASE:$F 2>/dev/null; then echo "$ID was just proved by someone else (its file is on main): nothing is sent"; exit 1; fi
 # the file is read from a copy in the scratch folder; nothing is written into the repository's working tree
 COPY=$W/proof.lean; cp "$SRC" $COPY
-curl -s https://data.pequalnp.com/data/desk/gaps.json -o $W/gaps.json
+# the public list: the copy the sweeps keep is used when it is under a minute old (the file is several megabytes)
+if [ -f $S/gaps_sweep.json ] && [ $(( $(date +%s) - $(stat -c %Y $S/gaps_sweep.json) )) -lt 60 ]; then cp $S/gaps_sweep.json $W/gaps.json
+else curl -s https://data.pequalnp.com/data/desk/gaps.json -o $W/gaps.json; fi
 if [ "${ID#L-}" != "$ID" ]; then
   # the project's current guard, read from its main branch
   git show $BASE:.github/scripts/outside-guard.mjs > $W/outside-guard.mjs
@@ -90,6 +92,8 @@ TREE=$(GIT_INDEX_FILE=$W/index git write-tree)
 COMMIT=$(GIT_AUTHOR_NAME=$WHO GIT_AUTHOR_EMAIL=$MAIL GIT_COMMITTER_NAME=$WHO GIT_COMMITTER_EMAIL=$MAIL git commit-tree $TREE -p $BASE -m "$ID")
 [ "$(git diff --name-only $BASE $COMMIT)" = "$F" ] || { echo "the commit does not hold exactly the one file"; exit 1; }
 git branch -f $ID $COMMIT
+# one request at a time from here: the request file is committed in the shared working tree and pushed
+exec 9>/tmp/submit_sh.lock; flock 9
 echo "$ID $LEASE$NOTE" >> generator/pr-requests.txt
 git add generator/pr-requests.txt
 git commit -q -m "Request a pull request for $ID" -m "$TRAILER"
@@ -105,13 +109,14 @@ echo "pushed $ID at $(git rev-parse --short $COMMIT)$NOTE, $(date -u)"
 flock -u 9; exec 9>&-
 REASON=submitted; [ "${ID#R-}" != "$ID" ] && REASON=reduced
 wait_and_release() {
-  for i in $(seq 1 45); do
-    sleep 20
+  sleep 25
+  for i in $(seq 1 30); do
+    sleep 30
     # our own pull request, not somebody else's on the same step
     if [ "$(gh api -X GET search/issues -f q="repo:open-goat/pequalnp-proofs is:pr author:RChipson in:title $ID" --jq '[.items[] | select(.title == "'$ID'")] | length' 2>/dev/null)" = 1 ]; then
       python3 generator/desk.py release $STEP $REASON; break
     fi
-    [ $i = 45 ] && echo "no pull request seen after 15 minutes: lease NOT released, look at the workflow run"
+    [ $i = 30 ] && echo "no pull request seen after 15 minutes: lease NOT released, look at the workflow run"
   done
 }
 if [ -n "$BG_RELEASE" ]; then

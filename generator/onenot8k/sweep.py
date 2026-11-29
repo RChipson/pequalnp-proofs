@@ -347,6 +347,16 @@ if SIX:
                                '--jq', '[.items[] | select(.title == "' + want + '")] | length'], capture_output=True, text=True).stdout.strip()
         if seen not in ('0', ''):
             log('left alone', want, '| a pull request for it is already waiting'); continue
+        try: proof_only = (K15 or S5) and time.time() < float(open('/tmp/desk_proof_only_until').read())
+        except Exception: proof_only = False
+        if proof_only:
+            # The desk has said that new steps wait while our pull requests stand in a long check queue, and that
+            # a finished proof can still be sent (have=proof): the file is compiled and offered that way.
+            out, why = build_six(want, stmt, ready)
+            if out:
+                if not send_proved(want, out, stmt): stash(want, out, stmt)
+            else: log('no proof for', want, '|', str(why)[:200])
+            continue
         time.sleep(2 + COPY)
         r = subprocess.run(['python3', 'generator/desk.py', 'next', '--another', '--unit', want], capture_output=True, text=True)
         if r.returncode == 120: log('STOPPED by the project:', r.stdout.strip()[:200]); break

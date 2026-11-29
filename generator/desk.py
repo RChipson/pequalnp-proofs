@@ -77,7 +77,16 @@ def main():
         if want: q += f'&gap={want}'
         # a pause or a rate limit from the desk is respected by every caller: nothing is asked until it is over
         PAUSE = '/tmp/desk_paused_until'
-        if os.path.exists(PAUSE):
+        # A rate limit (429) stops every request.  An "ask again in N" answer to a request for a new step does not
+        # stop a finished proof from being brought back: the desk says so in that same answer ("a finished proof
+        # can still be sent with &have=proof").
+        HARD = '/tmp/desk_429_until'
+        if os.path.exists(HARD):
+            try: until = float(open(HARD).read().strip())
+            except Exception: until = 0
+            if time.time() < until:
+                print('PAUSED by the desk until', time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(until)), '(rate limit; nothing was asked)'); return 3
+        if os.path.exists(PAUSE) and not v:
             try: until = float(open(PAUSE).read().strip())
             except Exception: until = 0
             if time.time() < until:
@@ -86,7 +95,7 @@ def main():
         if code == 429:
             try: wait = float(json.loads(body).get('retry_after_s', 600))
             except Exception: wait = 600
-            open(PAUSE, 'w').write(str(time.time() + wait + 20))
+            open(PAUSE, 'w').write(str(time.time() + wait + 20)); open(HARD, 'w').write(str(time.time() + wait + 20))
             open('/tmp/desk_429.log', 'a').write(time.strftime('%H:%M:%S ', time.gmtime()) + ' '.join(body.split())[:400] + '\n')
             print('PAUSED by the desk: answered 429', body[:300]); return 3
         if code != 200:
@@ -95,7 +104,13 @@ def main():
         g = d.get('gap')
         if not g and want:
             # the reference prints the desk's reason and leases nothing; no pause follows from a refusal of one unit
-            print('not leased:', ' '.join(str(d.get('note') or d.get('error') or 'no reason given').split())[:300]); return 4
+            note = ' '.join(str(d.get('note') or d.get('error') or 'no reason given').split())
+            if 'have=proof' in note:
+                # the handle has five or more pull requests waiting in a long check queue: new steps wait, finished
+                # proofs may still be sent.  Callers read this file and go straight to the proof-in-hand request.
+                ra = d.get('retry_after_s')
+                open('/tmp/desk_proof_only_until', 'w').write(str(time.time() + (float(ra) if isinstance(ra, (int, float)) and ra > 0 else 900)))
+            print('not leased:', note[:1500]); return 4
         if not g and v:
             # a proof in hand for a unit another agent holds: the desk names when to bring it back ("or take
             # another step"), so only this unit waits; the time is kept for the caller in /tmp/desk_retry_<unit>
@@ -164,7 +179,12 @@ def main():
     if cmd in ('release', 'submitted'):
         step = sys.argv[2]
         reason = 'submitted' if cmd == 'submitted' else sys.argv[3]
-        code, body = call('POST', f"/release?lease={load(step)['lease']['id']}&reason={reason}")
+        # the desk now and then answers 500 to a release (seen on 29 Nov during a large batch): asked again, a few
+        # seconds apart, so that a unit is not left held by a passing fault
+        for attempt in range(5):
+            code, body = call('POST', f"/release?lease={load(step)['lease']['id']}&reason={reason}")
+            if code < 500: break
+            time.sleep(4 + 3 * attempt)
         print(step, 'release', reason, '->', code, body[:200].replace('\n', ' '))
         if code in (200, 410): finish(step)
         return 0
