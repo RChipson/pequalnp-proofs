@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""Six-input "Table 2" rows made ahead of their posting.
+
+The hub posts these rows class by class from the list of the 16,143 monotone six-input functions that are least in
+their orbit under input permutations and read all six inputs, in order of table.  The rows of one posting are
+answered by other teams within about ten minutes, while one proof here takes three to four minutes (a search for
+the witness circuit, then a compile of about 150 seconds).  So the proofs of functions not yet posted are made and
+compiled beforehand, under a placeholder step id; when the row is posted, the sweep (generator/onenot8k/sweep.py)
+puts the real id in and sends the file once the desk has handed the step over.
+
+Nothing is sent from here and no step is asked for.  The statement of a kept proof is the posted wording with the
+function's table put in; the sweep compares it with the posted statement, letter for letter, before using it.
+
+  python3 ahead.py work <worker number> [minutes]   work through the queue (.pnp/ahead/queue.txt, one table a line)
+  python3 ahead.py have <statement file>            exit 0 and print the kept file when a proof is kept, else exit 1
+  python3 ahead.py count
+"""
+import fcntl, json, os, re, subprocess, sys, time
+ROOT = '/home/user/pequalnp-proofs'
+DIR = f'{ROOT}/.pnp/ahead'
+HOLD = 'L-meta-99999999'          # the placeholder step id
+HOLD_ = HOLD.replace('-', '_')
+TAB = re.compile(r'Nat\.testBit \((\d+) \* 2 \^ 32 \+ (\d+)\)')
+ENV = dict(os.environ, PATH=os.path.expanduser('~/.elan/bin') + ':' + os.environ['PATH'])
+
+def table_of(stmt):
+    """The table of a statement of this family, or None.  Every mention of a table in it must be the same one."""
+    ts = {(int(a) << 32) + int(b) for a, b in TAB.findall(stmt)}
+    return ts.pop() if len(ts) == 1 else None
+
+def wording():
+    """The posted wording with @A@ and @B@ where the table goes: taken from a row on the public list."""
+    p = f'{DIR}/wording.txt'
+    return open(p).read() if os.path.exists(p) else None
+
+def statement(T):
+    w = wording()
+    return w.replace('@A@', str(T >> 32)).replace('@B@', str(T & 0xffffffff)) if w else None
+
+def kept(stmt):
+    """(file text with the placeholder id, facts) when a compiled proof of exactly this statement is kept."""
+    T = table_of(stmt)
+    if T is None: return None
+    try: d = json.load(open(f'{DIR}/{T}.json'))
+    except Exception: return None
+    if not d.get('ok') or d.get('stmt') != stmt.strip(): return None
+    try: return open(f'{DIR}/{T}.lean').read(), d
+    except Exception: return None
+
+def for_step(stmt, step):
+    """The kept file with the real step id in place of the placeholder, or None."""
+    k = kept(stmt)
+    if not k: return None
+    text = k[0]
+    if HOLD in text: return None          # only the underscore form may occur
+    return text.replace(HOLD_, step.replace('-', '_')), k[1]
+
+def claim():
+    """The next table of the queue that no worker has taken yet."""
+    os.makedirs(DIR, exist_ok=True)
+    with open(f'{DIR}/taken.txt', 'a+') as f:
+        fcntl.flock(f, fcntl.LOCK_EX); f.seek(0); done = set(f.read().split())
+        try: q = open(f'{DIR}/queue.txt').read().split()
+        except Exception: q = []
+        for t in q:
+            if t not in done:
+                f.write(t + '\n'); f.flush(); return int(t)
+    return None
+
+def busy():
+    # the sweep marks the moments it works on posted rows: those come first
+    try: return time.time() - os.path.getmtime('/tmp/six_active') < 150
+    except Exception: return False
+
+def one(T, w, log):
+    stmt = statement(T)
+    sf = f'{DIR}/w{w}.stmt'; out = f'{DIR}/w{w}_{HOLD_}.lean'
+    open(sf, 'w').write(stmt)
+    t0 = time.time(); how = 'gen6k'
+    try:
+        r = subprocess.run(['python3', f'{ROOT}/generator/sixinput/gen6k.py', HOLD, sf, out], capture_output=True, text=True, timeout=900, cwd=ROOT)
+        if r.returncode != 0:
+            how = 'gen6t'
+            r = subprocess.run(['python3', f'{ROOT}/generator/sixinput/gen6t.py', HOLD, sf, out, '1', '12', '12'], capture_output=True, text=True, timeout=900, cwd=ROOT)
+    except subprocess.TimeoutExpired:
+        return dict(ok=False, why='the searches timed out')
+    if r.returncode != 0: return dict(ok=False, why='no circuit of at most 12 gates found: ' + (r.stdout + r.stderr).strip()[-120:].replace('\n', ' '))
+    facts = r.stdout.strip().split('\n')[-1][-90:]
+    tg = time.time() - t0
+    while busy(): time.sleep(10)
+    c = subprocess.run(f'flock /tmp/lean_six_{w % 2}.lock python3 {ROOT}/generator/onenot8k/compile_capped.py {out} 12.5 600',
+                       shell=True, capture_output=True, text=True, env=ENV, cwd=ROOT)
+    last = (c.stdout.strip().split('\n') or [''])[-1]
+    if c.returncode != 0: return dict(ok=False, why='does not compile here: ' + last[-120:], how=how, facts=facts)
+    text = open(out).read()
+    if 'sorry' in text or HOLD in text: return dict(ok=False, why='the file has a hole or the wrong form of the id')
+    open(f'{DIR}/{T}.lean', 'w').write(text)
+    return dict(ok=True, stmt=stmt, how=how, facts=facts, gen_s=round(tg), compile=last, bytes=len(text.encode()))
+
+def work(w, minutes):
+    end = time.time() + 60 * minutes
+    lf = open(f'/tmp/ahead_{w}.log', 'a')
+    def log(*a):
+        lf.write(time.strftime('%H:%M:%S ', time.gmtime()) + ' '.join(str(x) for x in a) + '\n'); lf.flush()
+    log('worker', w, 'for', minutes, 'minutes')
+    if not wording(): log('no wording file: nothing to do'); return
+    while time.time() < end and not os.path.exists('/tmp/ahead_stop'):
+        if busy(): time.sleep(10); continue
+        T = claim()
+        if T is None: log('the queue is done'); time.sleep(120); continue
+        if os.path.exists(f'{DIR}/{T}.json'): continue
+        d = one(T, w, log)
+        json.dump(d, open(f'{DIR}/{T}.json.new', 'w')); os.replace(f'{DIR}/{T}.json.new', f'{DIR}/{T}.json')
+        log(hex(T), 'KEPT' if d['ok'] else 'no', d.get('how', ''), d.get('facts', ''), d.get('compile', d.get('why', '')))
+    log('over')
+
+if __name__ == '__main__':
+    if sys.argv[1] == 'work':
+        work(int(sys.argv[2]), float(sys.argv[3]) if len(sys.argv) > 3 else 95)
+    elif sys.argv[1] == 'have':
+        k = kept(open(sys.argv[2]).read())
+        if not k: sys.exit(1)
+        print(f'{DIR}/{table_of(open(sys.argv[2]).read())}.lean'); sys.exit(0)
+    elif sys.argv[1] == 'count':
+        ok = bad = 0
+        for f in os.listdir(DIR):
+            if f.endswith('.json'):
+                if json.load(open(f'{DIR}/{f}')).get('ok'): ok += 1
+                else: bad += 1
+        print('kept', ok, '| not made', bad)

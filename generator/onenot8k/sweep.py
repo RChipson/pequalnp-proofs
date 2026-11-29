@@ -129,7 +129,11 @@ def claim(rows):
             # a fresh batch (posted in the last three hours): any of its rows, because other teams work through
             # it from the newest id down and the top of the list is answered within a minute
             fresh = [g for g in rows if str(g.get('posted_at') or '') > time.strftime('%Y-%m-%dT%H:%M', time.gmtime(time.time() - 3 * 3600))]
-            g = random.choice(rows if SEARCH else (fresh if len(fresh) > 24 else rows[:24]))
+            # rows whose proof was made ahead come before everything else: they can be sent at once
+            kt = kept_tables() if FAM == 'six' else set()
+            pre = [g for g in rows if title_table(g) in kt] if kt else []
+            g = random.choice(pre if pre else rows if SEARCH else (fresh if len(fresh) > 24 else rows[:24]))
+            if FAM == 'six': open('/tmp/six_active', 'w').write(g['id'])
         else:
             ne = lambda g: len(re.findall(r'\d-\d', g.get('title', '')))
             if K15:
@@ -199,6 +203,20 @@ def gen_side5(step, stmt):
     if r.returncode != 0 or not os.path.exists(out): return None, (r.stdout + r.stderr).strip()[-120:].replace('\n', ' ')
     return out, r
 
+def _ahead():
+    sys.path.insert(0, '/home/user/pequalnp-proofs/generator/sixinput')
+    import ahead
+    return ahead
+
+def kept_tables():
+    # the tables of the proofs made ahead (file names in .pnp/ahead)
+    try: return {int(f[:-5]) for f in os.listdir('/home/user/pequalnp-proofs/.pnp/ahead') if f.endswith('.lean') and f[:-5].isdigit()}
+    except Exception: return set()
+
+def title_table(g):
+    m = re.search(r'with table (\d+) \* 2\^32 \+ (\d+)', g.get('title', ''))
+    return (int(m.group(1)) << 32) + int(m.group(2)) if m else None
+
 def gen_six(step, stmt):
     if K15: return gen_k15(step, stmt)
     if S5: return gen_side5(step, stmt)
@@ -208,6 +226,17 @@ def gen_six(step, stmt):
     d = f'{S}/desk/six/k'; os.makedirs(d, exist_ok=True)
     sf = f'{d}/stmt_{step}.txt'; open(sf, 'w').write(stmt)
     out = f'{d}/{step.replace("-", "_")}.lean'
+    # a proof of this very statement made and compiled before the row was posted (generator/sixinput/ahead.py):
+    # the real step id goes in and nothing is searched or compiled again
+    try:
+        k = _ahead().for_step(stmt, step)
+    except Exception:
+        k = None
+    if k:
+        open(out, 'w').write(k[0])
+        class Pre: pass
+        r = Pre(); r.pre = True; r.stdout = 'written: made ahead ' + str(k[1].get('facts', '')) + ' | compiled ahead: ' + str(k[1].get('compile', ''))
+        return out, r
     try:
         r = subprocess.run(['python3', 'generator/sixinput/gen6k.py', step, sf, out], capture_output=True, text=True, timeout=900)
     except subprocess.TimeoutExpired:
@@ -224,6 +253,7 @@ def gen_six(step, stmt):
 def build_six(step, stmt, ready=None):
     out, r = ready if ready else gen_six(step, stmt)
     if not out: return None, r
+    if getattr(r, 'pre', False): return out, r.stdout[-170:]
     # a 15-gate one-NOT file: alone on the machine (the lock of the one-NOT compiles), at most 12.5 GB and 15 minutes
     cmd = (f'flock /tmp/lean.lock python3 generator/onenot8k/compile_capped.py {out} 12.5 900' if K15 else
            f'flock /tmp/lean_six_{COPY % 2}.lock python3 generator/onenot8k/compile_capped.py {out} 40 420')
@@ -380,7 +410,8 @@ if SIX:
             elif not THREE: open('/tmp/sweep_six_slow.txt', 'a').write(want + '\n'); log('left alone', want, '| no circuit of 10, 11 or 12 gates found in the quick look')
             continue
         # the public list runs minutes behind: GitHub is asked whether a pull request for this row is already waiting
-        seen = pr_seen(want)
+        # (a proof made ahead took no time: GitHub was asked a moment ago)
+        seen = '0' if getattr(ready[1], 'pre', False) else pr_seen(want)
         if seen not in ('0', ''):
             log('left alone', want, '| a pull request for it is already waiting'); continue
         def _until(f):
