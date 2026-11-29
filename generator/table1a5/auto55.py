@@ -353,7 +353,7 @@ while True:
                     log('handed back', step, 'as statement_seems_false |', rr.stdout.strip()[:80])
             else:
                 log('eight-vertex refutation row', step, ': twin not proved (', why[:120], '); handing back after 20 minutes')
-    elif title.startswith('Side-five table'):
+    elif title.startswith(('Side-five table', 'Side-six table', 'Side-seven table', 'Side-four table')):
         if str(g.get('pr_open', '0')) not in ('0', 'None'):
             log(step, 'side-five row with a pull request already waiting')
         else:

@@ -16,14 +16,18 @@ sys.path.insert(0, os.path.join(HERE, '..', 'encoder')); sys.path.insert(0, os.p
 import rowrect2
 P = 'PEqualNP.CircuitLowerBounds'
 PAT = re.compile(r'∃ C : PEqualNP\.CircuitLowerBounds\.Circuit, PEqualNP\.MetaComplexity\.(Monotone2|FanInTwo) C ∧ '
-                 r'PEqualNP\.MetaComplexity\.NestedCover\.ReadsBack 10 C ∧ C\.size ≤ (\d+) ∧ '
-                 r'PEqualNP\.Represents\.Represents \(fun \(i : Fin 5\) \(j : Fin 5\) => Nat\.testBit (\d+) \(5 \* i\.val \+ j\.val\)\) C')
+                 r'PEqualNP\.MetaComplexity\.NestedCover\.ReadsBack (\d+) C ∧ C\.size ≤ (\d+) ∧ '
+                 r'PEqualNP\.Represents\.Represents \(fun \(i : Fin (\d+)\) \(j : Fin (\d+)\) => Nat\.testBit (\d+) \((\d+) \* i\.val \+ j\.val\)\) C')
 
 def parse(stmt):
+    # the same statement for tables of side 5 and of side 6 (and any other side): (kind, cap, table, side)
     m = PAT.fullmatch(' '.join(stmt.split()))
-    return (m.group(1), int(m.group(2)), int(m.group(3))) if m else None
+    if not m: return None
+    n = int(m.group(4))
+    if not (int(m.group(5)) == n == int(m.group(7)) and int(m.group(2)) == 2 * n and 2 <= n <= 8): return None
+    return m.group(1), int(m.group(3)), int(m.group(6)), n
 
-def render(step, stmt, gates, outw):
+def render(step, stmt, gates, outw, n=5):
     tag = step.replace('-', '_'); ns = f'PEqualNP.Outside.{tag}_aux'
     gl = ', '.join(f'⟨{P}.GateOp.{op}, [{a}, {b}]⟩' for op, a, b in gates)
     rf = ' | '.join(['rfl'] * len(gates))
@@ -32,8 +36,8 @@ import PEqualNP.Defs
 
 namespace {ns}
 
--- The circuit: wires 0 to 4 are the rows, 5 to 9 the columns; the kernel replays it on the 25 inputs with one
--- row and one column on.
+-- The circuit: wires 0 to {n - 1} are the rows, {n} to {2 * n - 1} the columns; the kernel replays it on the {n * n} inputs
+-- with one row and one column on.
 def wit : {P}.Circuit := ⟨[{gl}], {outw}⟩
 
 end {ns}
@@ -54,10 +58,10 @@ if __name__ == '__main__':
     stmt = open(sf).read().strip()
     p = parse(stmt)
     if not p: print('not a row of this family'); sys.exit(3)
-    kind, k, T = p
+    kind, k, T, n = p
     if k < 1: print('a cap of 0 gates: not handled'); sys.exit(1)
     # a quick pass by default: the row's own cap only, at most four rectangles, a short search without a shape;
     # SIDE5_FULL=1 asks for the longer search of the promise rows
-    r = rowrect2.find(5, 5, T, k, secs) if os.environ.get('SIDE5_FULL') else rowrect2.find(5, 5, T, k, secs, ks=(k,), qmax=4, unshaped=2)
+    r = rowrect2.find(n, n, T, k, secs) if os.environ.get('SIDE5_FULL') else rowrect2.find(n, n, T, k, secs, ks=(k,), qmax=5 if n > 5 else 4, unshaped=2)
     if not r: print(f'no circuit of at most {k} gates found in the time'); sys.exit(1)
-    open(out, 'w').write(render(step, stmt, r[0], r[1])); print(r[2], 'for the cap', k, '|', kind); sys.exit(0)
+    open(out, 'w').write(render(step, stmt, r[0], r[1], n)); print(r[2], 'for the cap', k, '|', kind); sys.exit(0)

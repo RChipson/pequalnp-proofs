@@ -33,7 +33,7 @@ K15 = FAM == 'k15'
 # (generator/sidefive: an explicit program for the first kind, the text of a merged proof for the second).
 S5 = FAM == 'side5'
 SIX = FAM in ('six', 'three', 'promise', 'twolit', 'k15', 'side5')
-FAMILY = 'Side-five table' if S5 else 'At fan-in two, one NOT gate saves nothing on edges' if K15 else 'One-a-side promise: the' if FAM == 'promise' else 'The two-lit function' if FAM == 'twolit' else ('Three ordered outputs', 'On five input bits, three ordered outputs') if THREE else 'Table 2: for the monotone six-input f' if SIX else 'At fan-in two, one NOT gate saves nothing on edges'
+FAMILY = ('Side-five table', 'Side-six table', 'Side-seven table', 'Side-four table') if S5 else 'At fan-in two, one NOT gate saves nothing on edges' if K15 else 'One-a-side promise: the' if FAM == 'promise' else 'The two-lit function' if FAM == 'twolit' else ('Three ordered outputs', 'On five input bits, three ordered outputs') if THREE else 'Table 2: for the monotone six-input f' if SIX else 'At fan-in two, one NOT gate saves nothing on edges'
 MINUTES = int(sys.argv[sys.argv.index('--minutes') + 1]) if '--minutes' in sys.argv else 95
 COPY = int(sys.argv[sys.argv.index('--copy') + 1]) if '--copy' in sys.argv else 0
 T_END = time.time() + MINUTES * 60
