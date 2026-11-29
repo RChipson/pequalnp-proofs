@@ -101,6 +101,18 @@ def claim(rows):
     # one row no copy has asked for yet; the choice is recorded under a lock so that two copies never take the same
     with open(TRIED, 'a+') as f:
         fcntl.flock(f, fcntl.LOCK_EX); f.seek(0); done = set(f.read().split())
+        if FAM == 'six':
+            def _ids(f):
+                try: return set(open(f).read().split())
+                except Exception: return set()
+            deferred = _ids('/tmp/sweep_six_deferred.txt') - _ids('/tmp/sweep_six_redone.txt')
+            kt0 = kept_tables() if deferred else set()
+            again = [g for g in rows if g['id'] in done and g['id'] in deferred and title_table(g) in kt0]
+            if again:
+                g = random.choice(again)
+                with open('/tmp/sweep_six_redone.txt', 'a') as rf: rf.write(g['id'] + '\n')
+                open('/tmp/six_active', 'w').write(g['id'])
+                return g
         rows = [g for g in rows if g['id'] not in done]
         if K15:
             try: heavy = set(open('/tmp/sweep_heavy.txt').read().split())
@@ -254,6 +266,18 @@ def gen_six(step, stmt):
         class Pre: pass
         r = Pre(); r.pre = True; r.stdout = 'written: made ahead ' + str(k[1].get('facts', '')) + ' | compiled ahead: ' + str(k[1].get('compile', ''))
         return out, r
+    # The quick pass: a function with no circuit of 11 gates (none found in 40 seconds) needs 12 or more: four to
+    # five minutes each.  Those are handed to the slow pass (generator/sixinput/ahead.py, mode hard12), and the row
+    # is taken up again here when its proof is kept.
+    try:
+        T6 = _ahead().table_of(stmt)
+        import gen6k
+        if T6 is not None and not gen6k.least_at(T6, 11, 40):
+            with open('/home/user/pequalnp-proofs/.pnp/ahead/hard.txt', 'a') as hf: hf.write(f'{T6}\n')
+            with open('/tmp/sweep_six_deferred.txt', 'a') as df: df.write(step + '\n')
+            return None, 'no circuit of 11 gates found quickly: left for the slow pass'
+    except Exception as e:
+        pass
     try:
         # 10 gates and fewer by gen6k.py (its quick pass); 11-gate files of that kind take seven minutes to compile
         r = subprocess.run(['python3', 'generator/sixinput/gen6k.py', step, sf, out], capture_output=True, text=True, timeout=900,
@@ -264,7 +288,7 @@ def gen_six(step, stmt):
         # no circuit of 10 gates: the table engine (generator/sixinput/gen6t.py) for 11 gates (half a minute to
         # compile) and 12 gates (two and a half minutes)
         try:
-            r = subprocess.run(['python3', 'generator/sixinput/gen6t.py', step, sf, out, '1', '11', '12'], capture_output=True, text=True, timeout=900)
+            r = subprocess.run(['python3', 'generator/sixinput/gen6t.py', step, sf, out, '1', '11', '11'], capture_output=True, text=True, timeout=900)
         except subprocess.TimeoutExpired:
             return None, 'the searches for the tables timed out'
         if r.returncode != 0: return None, (r.stdout + r.stderr).strip()[-200:].replace('\n', ' ')
@@ -437,7 +461,7 @@ if SIX:
         if not ready[0]:
             if SEARCH: log('left alone', want, '|', str(ready[1])[:110])
             elif K15 or S5: log('left alone', want, '|', str(ready[1])[-110:])
-            elif not THREE: open('/tmp/sweep_six_slow.txt', 'a').write(want + '\n'); log('left alone', want, '| no circuit of 10, 11 or 12 gates found in the quick look')
+            elif not THREE: open('/tmp/sweep_six_slow.txt', 'a').write(want + '\n'); log('left alone', want, '|', str(ready[1])[-90:])
             continue
         # the public list runs minutes behind: GitHub is asked whether a pull request for this row is already waiting
         # (a proof made ahead took no time: GitHub was asked a moment ago)

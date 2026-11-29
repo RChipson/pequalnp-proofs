@@ -79,7 +79,7 @@ def claim(hard=False):
         fcntl.flock(f, fcntl.LOCK_EX); f.seek(0); done = set(f.read().split())
         try: q = open(f'{DIR}/hard.txt' if hard else f'{DIR}/queue.txt').read().split()
         except Exception: q = []
-        gone = posted()
+        gone = set() if hard else posted()      # (the slow pass works on rows that are listed already)
         for t in q:
             if t not in done:
                 f.write(t + '\n'); f.flush()
@@ -103,7 +103,7 @@ def one(T, w, log, mode='full'):
     run = lambda cmd, env=None: subprocess.run(cmd, capture_output=True, text=True, timeout=900, cwd=ROOT, env=env)
     try:
         r = None
-        if mode != 'hard':
+        if mode not in ('hard', 'hard12'):
             r = run(['python3', f'{ROOT}/generator/sixinput/gen6k.py', HOLD, sf, out], dict(os.environ, GEN6K_EASY='1'))
             if r.returncode != 0 and 'left for the slow pass' not in r.stdout:
                 return dict(ok=False, why='not this method: ' + r.stdout.strip()[-100:].replace('\n', ' '))
@@ -114,14 +114,15 @@ def one(T, w, log, mode='full'):
             if not gen6k.least_at(T, 11, 45): return dict(later=True)
         if r is None or r.returncode != 0:
             how = 'gen6t'
-            r = run(['python3', f'{ROOT}/generator/sixinput/gen6t.py', HOLD, sf, out, '1', '11', '11' if mode == 'easy' else '12'])
+            # (hard12: the quick pass found no circuit of 11 gates, so 12 is the only size tried)
+            r = run(['python3', f'{ROOT}/generator/sixinput/gen6t.py', HOLD, sf, out, '1', '12' if mode == 'hard12' else '11', '11' if mode == 'easy' else '12'])
             if r.returncode != 0 and mode == 'easy': return dict(later=True)
     except subprocess.TimeoutExpired:
         return dict(ok=False, why='the searches timed out')
     if r.returncode != 0: return dict(ok=False, why='no circuit of at most 12 gates found: ' + (r.stdout + r.stderr).strip()[-120:].replace('\n', ' '))
     facts = r.stdout.strip().split('\n')[-1][-90:]
     tg = time.time() - t0
-    while busy(): time.sleep(10)
+    while busy() and mode not in ('hard', 'hard12'): time.sleep(10)
     c = subprocess.run(f'flock /tmp/lean_ahead_{w % 2}.lock python3 {ROOT}/generator/onenot8k/compile_capped.py {out} 12.5 600',
                        shell=True, capture_output=True, text=True, env=ENV, cwd=ROOT)
     last = (c.stdout.strip().split('\n') or [''])[-1]
@@ -139,9 +140,9 @@ def work(w, minutes, mode='full'):
     log('worker', w, 'for', minutes, 'minutes')
     if not wording(): log('no wording file: nothing to do'); return
     while time.time() < end and not os.path.exists('/tmp/ahead_stop'):
-        if busy(): time.sleep(10); continue
-        T = claim(hard=(mode == 'hard'))
-        if T is None: log('the queue is done'); time.sleep(120); continue
+        if busy() and mode not in ('hard', 'hard12'): time.sleep(10); continue
+        T = claim(hard=(mode in ('hard', 'hard12')))
+        if T is None: time.sleep(20); continue
         if os.path.exists(f'{DIR}/{T}.json'): continue
         d = one(T, w, log, mode)
         if d.get('later'):
