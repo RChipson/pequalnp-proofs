@@ -39,6 +39,9 @@ COPY = int(sys.argv[sys.argv.index('--copy') + 1]) if '--copy' in sys.argv else 
 T_END = time.time() + MINUTES * 60
 TRIED = f'/tmp/sweep_tried_{FAM}.txt' if SEARCH or K15 or S5 else '/tmp/sweep_tried_three.txt' if THREE else '/tmp/sweep_tried_six.txt' if SIX else '/tmp/sweep_tried.txt'      # rows already asked for
 LIST = f'{S}/gaps_sweep.json'
+# a later pass over the side-five rows with a longer search keeps its own list of rows tried (SIDE5_PASS=.pass2,
+# with SIDE5_SECS and SIDE5_FULL=1 for the search itself)
+if S5 and os.environ.get('SIDE5_PASS'): TRIED = TRIED[:-4] + os.environ['SIDE5_PASS'] + '.txt'
 
 LOGF = f'/tmp/loop_{FAM}_{COPY}.log' if SEARCH or K15 or S5 else '/tmp/loop_three.log' if THREE else ['/tmp/loop_now.log', '/tmp/loop_1.log', '/tmp/loop_2.log'][COPY % 3]     # the files the checks read
 open(LOGF, 'w').close()
@@ -159,7 +162,7 @@ def gen_side5(step, stmt):
     out = f'{d}/{step.replace("-", "_")}.lean'
     script = 'generator/sidefive/gen5n.py' if stmt.lstrip().startswith('¬') else 'generator/sidefive/gen5c.py' if 'Circuit' in stmt else 'generator/sidefive/gen5.py'
     try:
-        r = subprocess.run(['python3', script, step, sf, out] + (['6'] if script.endswith('gen5c.py') else []), capture_output=True, text=True, timeout=300)
+        r = subprocess.run(['python3', script, step, sf, out] + ([os.environ.get('SIDE5_SECS', '6')] if script.endswith('gen5c.py') else []), capture_output=True, text=True, timeout=300)
     except subprocess.TimeoutExpired:
         return None, 'the search did not end in time'
     if r.returncode != 0 or not os.path.exists(out): return None, (r.stdout + r.stderr).strip()[-120:].replace('\n', ' ')
@@ -334,7 +337,7 @@ if SIX:
             # GitHub is asked first here: on these rows other teams' pull requests arrive within minutes, and a
             # search of up to two minutes for a row that is already answered is wasted
             seen0 = subprocess.run(['gh', 'api', '-X', 'GET', 'search/issues', '-f', f'q=repo:open-goat/pequalnp-proofs is:pr in:title {want}',
-                                    '--jq', '[.items[] | select(.title == "' + want + '")] | length'], capture_output=True, text=True).stdout.strip()
+                                    '--jq', '[.items[] | select(.title | startswith("' + want + '"))] | length'], capture_output=True, text=True).stdout.strip()
             if seen0 not in ('0', ''):
                 log('left alone', want, '| a pull request for it is already waiting (asked before the search)'); continue
         ready = gen_six(want, stmt)
@@ -345,7 +348,7 @@ if SIX:
             continue
         # the public list runs minutes behind: GitHub is asked whether a pull request for this row is already waiting
         seen = subprocess.run(['gh', 'api', '-X', 'GET', 'search/issues', '-f', f'q=repo:open-goat/pequalnp-proofs is:pr in:title {want}',
-                               '--jq', '[.items[] | select(.title == "' + want + '")] | length'], capture_output=True, text=True).stdout.strip()
+                               '--jq', '[.items[] | select(.title | startswith("' + want + '"))] | length'], capture_output=True, text=True).stdout.strip()
         if seen not in ('0', ''):
             log('left alone', want, '| a pull request for it is already waiting'); continue
         def _until(f):
