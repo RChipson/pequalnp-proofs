@@ -74,7 +74,8 @@ def free_rows():
     HASPR = {g['id'] for g in gaps if str(g.get('pr_open', '0')) not in ('0', 'None')}
     TWINPR = {g.get('twin_of') for g in gaps if g['id'] in HASPR and g.get('twin_of')}
     return [g for g in gaps if g.get('title', '').startswith(FAMILY) and str(g.get('pr_open', '0')) in ('0', 'None')
-            and (K15 or S5 or (g.get('offerable_now') and not g.get('held_now')))]
+            # (a row posted in the last minutes has no offerable flag on the list yet: it counts as offerable)
+            and (K15 or S5 or (g.get('offerable_now') is not False and not g.get('held_now')))]
 
 def pr_seen(step):
     # How many pull requests upstream carry this step in their title, as text: '0', '1', ... or '' when GitHub
