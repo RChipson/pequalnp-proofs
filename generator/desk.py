@@ -184,7 +184,7 @@ def main():
         return 0
     if cmd == 'held':
         for step in held():
-            d = load(step); print(step, d['gap']['file'], 'lease', d['lease']['id'])
+            d = load(step); print(step, d['gap'].get('file') or d['gap'].get('file_form') or '(no file named)', 'lease', d['lease']['id'])
         return 0
     if cmd in ('release', 'submitted'):
         step = sys.argv[2]

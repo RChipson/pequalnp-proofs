@@ -253,7 +253,7 @@ while True:
             time.sleep(1)
         continue
     step = m.group(1)
-    d = json.load(open(f'.pnp/{step}.json')); g = d['gap']; stmt = g['statement'].strip(); title = g.get('title', '')
+    d = json.load(open(f'.pnp/{step}.json')); g = d['gap']; stmt = (g.get('statement') or g.get('template') or '').strip(); title = g.get('title', '')   # a value row has a template, not a statement
     log('GIVEN', step, '|', title[:110], '| pr_open', g.get('pr_open'), '| terms', (d['lease'].get('terms') or {}))
     hold(step, 'out_of_time')   # the lease is renewed every five minutes from now on
     lo, up = LOW.match(stmt), UP.match(stmt)
