@@ -301,7 +301,9 @@ def retry_ready():
         try: after = float(open(f'/tmp/desk_retry_{step}').read())
         except Exception: after = 0
         if after > 8e12:
-            log('kept proof of', step, ': the step is no longer open; dropped'); os.replace(src, src + '.gone'); continue
+            try: os.replace(src, src + '.gone'); log('kept proof of', step, ': the step is no longer open; dropped')
+            except FileNotFoundError: pass          # another copy dropped it in the same moment
+            continue
         if time.time() < after: continue
         with open(TRIED + '.retry', 'a+') as lk:
             fcntl.flock(lk, fcntl.LOCK_EX)
