@@ -94,9 +94,25 @@ def _one5(a):
     f = lambda r: any(r >> x & 1 and r >> y & 1 for x, y in ed)
     rows = sorted(set((1 << x) | (1 << y) for x, y in ed)) + [r for r in range(1 << n) if not f(r) and all(f(r | 1 << v) for v in range(n) if not r >> v & 1)]
     R = len(rows); incols = [sum(1 << j for j, r in enumerate(rows) if r >> i & 1) for i in range(n)]
-    target = sum(1 << j for j, r in enumerate(rows) if f(r)); k = sum(combo); ops = []
-    for i, c in enumerate(combo): ops += [i % 2 == 1] * c
-    res = msynth.search(n, incols, R, [target], k, 'andor', secs, 0, lambda L: [[L['op'][g]] if ops[g] else [-L['op'][g]] for g in range(k)])
+    target = sum(1 << j for j, r in enumerate(rows) if f(r)); k = sum(combo); lay = []
+    for i, c in enumerate(combo): lay += [i] * c
+    def extra(L):
+        # the wiring of the five-layer circuits in merged files: the last gate is the output, an AND never reads
+        # an AND, the last ORs join ANDs (or one another), and a middle OR reads an AND of the second layer or
+        # another middle OR.  With these rules the solver finds the known circuits several times faster.
+        op, sa, sb, ts = L['op'], L['sa'], L['sb'], L['ts']
+        cl = [[op[g]] if lay[g] % 2 == 1 else [-op[g]] for g in range(k)]
+        cl.append([ts[0][k - 1]])
+        for g in range(k):
+            lg = lay[g]
+            for j in range(n + g):
+                lj = -1 if j < n else lay[j - n]
+                if (lg in (1, 3) and lj in (1, 3)) or (lg == 4 and lj in (-1, 0, 2)): cl += [[-sa[g][j]], [-sb[g][j]]]
+            if lg == 2:
+                lo = [j for j in range(n, n + g) if lay[j - n] in (1, 2)]
+                cl.append([sa[g][j] for j in lo] + [sb[g][j] for j in lo])
+        return cl
+    res = msynth.search(n, incols, R, [target], k, 'andor', secs, 0, extra)
     if not isinstance(res, tuple): return None
     gates, outw = res[0], res[1][0]
     def ev(r):
@@ -111,7 +127,7 @@ def mono5(E, vs, k, secs=30.0, procs=3):
     import multiprocessing
     with multiprocessing.Pool(procs) as pool:
         # the two patterns seen in merged files come first and get three times the time
-        for res in pool.imap_unordered(_one5, [(E, vs, c, secs * (3 if i < 2 else 1)) for i, c in enumerate(combos5(k))]):
+        for res in pool.imap_unordered(_one5, [(E, vs, c, secs * (8 if i < 2 else 1)) for i, c in enumerate(combos5(k))]):
             if res: pool.terminate(); return res
     return None, None, None
 
@@ -298,7 +314,7 @@ def build(step, stmt, secs=20.0, seed=1, log=print):
     pre = (None, None, None)
     if heavy:
         # the 15-gate circuit first: without one the row is left at once (the tables take minutes to compute)
-        pre = mono5(E, V, 15, 25.0)
+        pre = mono5(E, V, 15, 30.0)       # the two known patterns get four minutes each, the others 30 seconds
         if pre[0] is None: pre = mono(E, V, 15, 15, 10, shaped=True)
         if pre[0] is None and top < 16: log('no circuit of 15 gates found in the first look'); return None
     true_pts = [s for s in range(256) if fval(E, s)]; indep = [s for s in range(256) if not fval(E, s)]

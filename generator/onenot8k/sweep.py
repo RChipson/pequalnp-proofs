@@ -87,8 +87,11 @@ def claim(rows):
             if K15:
                 # rows the desk would hand out now come first, then rows nobody holds; among them the sparser graphs
                 # (more of those have a 15-gate circuit; the densest need 16, which is beyond the text used)
+                # ... and of those the newest batch first: in a fresh batch nearly half the passed-over rows have
+                # a 15-gate circuit, while rows left for many hours are mostly 16-gate graphs
                 fr = lambda g: (not g.get('offerable_now'), bool(g.get('held_now')))
                 best = min(fr(g) for g in rows); rows = [g for g in rows if fr(g) == best]
+                day = max(str(g.get('posted_at') or '')[:13] for g in rows); rows = [g for g in rows if str(g.get('posted_at') or '')[:13] == day]
             least = min(ne(g) for g in rows)
             g = random.choice([g for g in rows if ne(g) == least])
         f.write(g['id'] + '\n'); f.flush()
