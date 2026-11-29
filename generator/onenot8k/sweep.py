@@ -300,6 +300,8 @@ def retry_ready():
         step = f[:-5].replace('_', '-'); src = f'{READY}/{f}'
         try: after = float(open(f'/tmp/desk_retry_{step}').read())
         except Exception: after = 0
+        if after > 8e12:
+            log('kept proof of', step, ': the step is no longer open; dropped'); os.replace(src, src + '.gone'); continue
         if time.time() < after: continue
         with open(TRIED + '.retry', 'a+') as lk:
             fcntl.flock(lk, fcntl.LOCK_EX)

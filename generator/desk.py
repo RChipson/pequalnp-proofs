@@ -92,6 +92,14 @@ def main():
             if time.time() < until:
                 print('PAUSED by the desk until', time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(until)), '(nothing was asked)'); return 3
         code, body = call('GET', '/next?' + q)
+        # "the desk could not answer (it restarted while answering) ... try again in a moment": asked again after
+        # the seconds it names, a few times (seen on 29 Nov while thousands of rows were being posted)
+        for attempt in range(4):
+            if code not in (500, 502, 503): break
+            try: wait = float(json.loads(body).get('retry_after_s', 3))
+            except Exception: wait = 3
+            time.sleep(min(max(wait, 2), 20) + attempt)
+            code, body = call('GET', '/next?' + q)
         if code == 429:
             try: wait = float(json.loads(body).get('retry_after_s', 600))
             except Exception: wait = 600
@@ -116,6 +124,8 @@ def main():
             # another step"), so only this unit waits; the time is kept for the caller in /tmp/desk_retry_<unit>
             ra = d.get('retry_after_s')
             if isinstance(ra, (int, float)) and ra > 0: open(f'/tmp/desk_retry_{v}', 'w').write(str(time.time() + float(ra) + 5))
+            # "That step is not open ... Do not send its proof": the caller drops its kept proof
+            if 'not open' in str(d.get('note') or d.get('error') or ''): open(f'/tmp/desk_retry_{v}', 'w').write('9e12')
             print('not leased:', ' '.join(str(d.get('note') or d.get('error') or 'no reason given').split())[:300],
                   f'[retry after {int(ra)} s]' if isinstance(ra, (int, float)) else ''); return 4
         if not g:
