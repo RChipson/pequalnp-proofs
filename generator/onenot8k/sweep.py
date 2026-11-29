@@ -324,7 +324,7 @@ if SIX:
     while time.time() < T_END:
         if os.path.exists(f'/tmp/sweep_stop_{FAM}'): log('asked to stop (stop file); ending cleanly'); break
         if len(held()) >= 5: time.sleep(5); continue
-        if K15 or S5: retry_ready()
+        retry_ready()
         g = claim(free_rows())
         if not g:
             if not dry: log('no free row of the family left that we have not tried; looking again every 20 seconds')
@@ -355,7 +355,8 @@ if SIX:
             try: return float(open(f).read())
             except Exception: return 0
         # (the same while a "new steps later" pause from the desk is running: it does not cover finished proofs)
-        proof_only = (K15 or S5) and time.time() < max(_until('/tmp/desk_proof_only_until'), _until('/tmp/desk_paused_until'))
+        # (every family of this loop: the desk's rule is about the handle, not about one kind of row)
+        proof_only = time.time() < max(_until('/tmp/desk_proof_only_until'), _until('/tmp/desk_paused_until'))
         if proof_only:
             # The desk has said that new steps wait while our pull requests stand in a long check queue, and that
             # a finished proof can still be sent (have=proof): the file is compiled and offered that way.
@@ -370,8 +371,8 @@ if SIX:
         m = re.search(r'^STEP\s+(L-[a-z]+-\d+)', r.stdout, re.M)
         if not m:
             log('not leased', want, '|', r.stdout.strip().split('\n')[-1][:160])
-            if 'PAUSED' in r.stdout and ('rate limit' in r.stdout or not (K15 or S5)): time.sleep(60)
-            elif K15 or S5:
+            if 'PAUSED' in r.stdout and 'rate limit' in r.stdout: time.sleep(60)
+            elif K15 or S5 or 'PAUSED' in r.stdout or 'have=proof' in r.stdout:
                 # the desk does not hand this row out by name just now (it was handed back within the hour, or its
                 # twin is out).  The file is ready: it is compiled, and a proof that compiles is leased with
                 # next --proof-of (join.txt) and sent.
