@@ -71,6 +71,16 @@ def posted():
         _posted[0] = time.time()
     return _posted[1]
 
+def listed_free():
+    """The tables of the six-input rows on the public list that have no pull request yet."""
+    try: gaps = json.load(open(LIST))['gaps']
+    except Exception: return set()
+    out = set()
+    for g in gaps:
+        m = re.match(r'Table 2: for the monotone six-input f with table (\d+) \* 2\^32 \+ (\d+)', g.get('title') or '')
+        if m and str(g.get('pr_open', '0')) in ('0', 'None'): out.add((int(m.group(1)) << 32) + int(m.group(2)))
+    return out
+
 def claim(hard=False):
     """The next table of the queue that no worker has taken yet.  The slow pass has its own queue: the tables the
     quick pass found no 10-gate circuit for."""
@@ -80,8 +90,12 @@ def claim(hard=False):
         try: q = open(f'{DIR}/hard.txt' if hard else f'{DIR}/queue.txt').read().split()
         except Exception: q = []
         gone = set() if hard else posted()      # (the slow pass works on rows that are listed already)
+        if hard:
+            # the newest entries first, and only rows still on the list with no pull request
+            free = listed_free(); q = list(reversed(q))
         for t in q:
             if t not in done:
+                if hard and int(t) not in free and len(free) > 0: continue        # (not marked: it may come back)
                 f.write(t + '\n'); f.flush()
                 if int(t) in gone: continue
                 return int(t)
