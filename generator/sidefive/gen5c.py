@@ -27,6 +27,81 @@ def parse(stmt):
     if not (int(m.group(5)) == n == int(m.group(7)) and int(m.group(2)) == 2 * n and 2 <= n <= 8): return None
     return m.group(1), int(m.group(3)), int(m.group(6)), n
 
+def _orplan(targets, limit=9):
+    """The fewest OR gates that build every set in `targets` (frozensets over one side) from single wires, each gate
+    the union of two sets already built: a list of (left, right) pairs in order, or None beyond `limit` gates."""
+    targets = [t for t in set(targets) if len(t) > 1]
+    if not targets: return []
+    singles = {frozenset([x]) for t in targets for x in t}
+    def useful(u): return any(u <= t for t in targets)
+    budget = [300000]            # search steps in all: beyond that the plan is given up (the solver search follows)
+    for depth in range(1, limit + 1):
+        seen = set()
+        def go(avail, plan):
+            budget[0] -= 1
+            if budget[0] < 0: return None
+            missing = [t for t in targets if t not in avail]
+            if not missing: return plan
+            if len(plan) + len(missing) > depth: return None
+            key = frozenset(avail)
+            if (key, len(plan)) in seen: return None
+            seen.add((key, len(plan)))
+            av = sorted(avail, key=lambda z: (-len(z), sorted(z)))
+            for i in range(len(av)):
+                for j in range(i + 1, len(av)):
+                    u = av[i] | av[j]
+                    if u in avail or not useful(u): continue
+                    r = go(avail | {u}, plan + [(av[i], av[j])])
+                    if r is not None: return r
+            return None
+        r = go(frozenset(singles), [])
+        if r is not None: return r
+        if budget[0] < 0: return None
+    return None
+
+def plaincover(n, T, k):
+    """A circuit of at most k gates built directly, without a solver: equal rows (or equal columns) are grouped into
+    rectangles, the OR gates of their row sets and column sets are shared as far as possible, each rectangle is one
+    AND, and the rectangles are joined by ORs.  A rectangle that takes every column (or every row) needs no AND on
+    inputs with exactly one row and one column on.  Returns (gates, output wire, note) or None."""
+    best = None
+    for byrows in (True, False):
+        groups = {}
+        for a in range(n):
+            pat = frozenset(b for b in range(n) if (T >> (n * a + b) & 1 if byrows else T >> (n * b + a) & 1))
+            if pat: groups.setdefault(pat, set()).add(a)
+        if not groups: continue
+        rects = [(frozenset(A), B) if byrows else (B, frozenset(A)) for B, A in groups.items()]      # (rows, columns)
+        full = frozenset(range(n))
+        rp = _orplan([R for R, C in rects if C != full or True if R != full])
+        cp = _orplan([C for R, C in rects if C != full and R != full] + [C for R, C in rects if R == full and C != full])
+        if rp is None or cp is None: continue
+        gates = []; wire = {}
+        for x in range(n): wire[('r', frozenset([x]))] = x; wire[('c', frozenset([x]))] = n + x
+        for side, plan in (('r', rp), ('c', cp)):
+            for a, b in plan:
+                gates.append(('or', wire[(side, a)], wire[(side, b)])); wire[(side, a | b)] = 2 * n + len(gates) - 1
+        terms = []
+        for R, C in rects:
+            if C == full and R == full: return None            # the constant table: not handled here
+            if C == full: terms.append(wire[('r', R)])
+            elif R == full: terms.append(wire[('c', C)])
+            else:
+                gates.append(('and', wire[('r', R)], wire[('c', C)])); terms.append(2 * n + len(gates) - 1)
+        out = terms[0]
+        for t in terms[1:]:
+            gates.append(('or', out, t)); out = 2 * n + len(gates) - 1
+        if not gates: continue                                  # a single input wire: no gate to list
+        if best is None or len(gates) < len(best[0]): best = (gates, out, f'{len(gates)} gates, {len(rects)} rectangles by {"rows" if byrows else "columns"}, built directly')
+    if best is None or len(best[0]) > k: return None
+    gates, out, note = best
+    for u in range(n):                                          # replayed here before anything is written
+        for v in range(n):
+            w = [i == u for i in range(n)] + [j == v for j in range(n)]
+            for op, a, b in gates: w.append((w[a] and w[b]) if op == 'and' else (w[a] or w[b]))
+            assert w[out] == bool(T >> (n * u + v) & 1)
+    return best
+
 def notsearch(n, T, k, secs=20, seed=0):
     """An AND/OR/NOT circuit of exactly k gates (fan-in two; a NOT gate reads one wire) that is right on the n * n
     inputs with one row and one column on: (gates, output wire), or None (none exists) or 'timeout'."""
@@ -121,7 +196,8 @@ if __name__ == '__main__':
     rows_ = {tuple(T >> (n * u + v) & 1 for v in range(n)) for u in range(n)} - {tuple([0] * n)}
     cols_ = {tuple(T >> (n * u + v) & 1 for u in range(n)) for v in range(n)} - {tuple([0] * n)}
     q0 = max(1, min(len(rows_), len(cols_)))
-    r = (rowrect2.find(n, n, T, k, secs) if os.environ.get('SIDE5_FULL') else
+    r = plaincover(n, T, k)
+    if not r: r = (rowrect2.find(n, n, T, k, secs) if os.environ.get('SIDE5_FULL') else
          rowrect2.find(n, n, T, k, secs, ks=(k,), unshaped=2, qs=[q0, q0 - 1, q0 + 1, q0 - 2]))
     if not r and kind == 'FanInTwo':
         # the row allows NOT gates: a search with them (a circuit of AND and OR gates was not found)
