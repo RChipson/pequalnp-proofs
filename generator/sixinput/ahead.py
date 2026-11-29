@@ -11,7 +11,9 @@ puts the real id in and sends the file once the desk has handed the step over.
 Nothing is sent from here and no step is asked for.  The statement of a kept proof is the posted wording with the
 function's table put in; the sweep compares it with the posted statement, letter for letter, before using it.
 
-  python3 ahead.py work <worker number> [minutes]   work through the queue (.pnp/ahead/queue.txt, one table a line)
+  python3 ahead.py work <worker number> [minutes] [easy|hard|full]
+      work through the queue (.pnp/ahead/queue.txt, one table a line).  easy: only functions with a 10-gate circuit
+      (half a minute each), the others go to .pnp/ahead/hard.txt; hard: that list, with the long compiles; full: both
   python3 ahead.py have <statement file>            exit 0 and print the kept file when a proof is kept, else exit 1
   python3 ahead.py count
 """
@@ -55,12 +57,13 @@ def for_step(stmt, step):
     if HOLD in text: return None          # only the underscore form may occur
     return text.replace(HOLD_, step.replace('-', '_')), k[1]
 
-def claim():
-    """The next table of the queue that no worker has taken yet."""
+def claim(hard=False):
+    """The next table of the queue that no worker has taken yet.  The slow pass has its own queue: the tables the
+    quick pass found no 10-gate circuit for."""
     os.makedirs(DIR, exist_ok=True)
-    with open(f'{DIR}/taken.txt', 'a+') as f:
+    with open(f'{DIR}/taken_hard.txt' if hard else f'{DIR}/taken.txt', 'a+') as f:
         fcntl.flock(f, fcntl.LOCK_EX); f.seek(0); done = set(f.read().split())
-        try: q = open(f'{DIR}/queue.txt').read().split()
+        try: q = open(f'{DIR}/hard.txt' if hard else f'{DIR}/queue.txt').read().split()
         except Exception: q = []
         for t in q:
             if t not in done:
@@ -72,13 +75,17 @@ def busy():
     try: return time.time() - os.path.getmtime('/tmp/six_active') < 150
     except Exception: return False
 
-def one(T, w, log):
+def one(T, w, log, easy=False):
     stmt = statement(T)
     sf = f'{DIR}/w{w}.stmt'; out = f'{DIR}/w{w}_{HOLD_}.lean'
     open(sf, 'w').write(stmt)
     t0 = time.time(); how = 'gen6k'
     try:
-        r = subprocess.run(['python3', f'{ROOT}/generator/sixinput/gen6k.py', HOLD, sf, out], capture_output=True, text=True, timeout=900, cwd=ROOT)
+        r = subprocess.run(['python3', f'{ROOT}/generator/sixinput/gen6k.py', HOLD, sf, out], capture_output=True, text=True, timeout=900, cwd=ROOT,
+                           env=dict(os.environ, GEN6K_EASY='1') if easy else None)
+        if r.returncode != 0 and easy:
+            if 'left for the slow pass' in r.stdout: return dict(later=True)
+            return dict(ok=False, why='not this method: ' + r.stdout.strip()[-100:].replace('\n', ' '))
         if r.returncode != 0:
             how = 'gen6t'
             r = subprocess.run(['python3', f'{ROOT}/generator/sixinput/gen6t.py', HOLD, sf, out, '1', '12', '12'], capture_output=True, text=True, timeout=900, cwd=ROOT)
@@ -88,7 +95,7 @@ def one(T, w, log):
     facts = r.stdout.strip().split('\n')[-1][-90:]
     tg = time.time() - t0
     while busy(): time.sleep(10)
-    c = subprocess.run(f'flock /tmp/lean_six_{w % 2}.lock python3 {ROOT}/generator/onenot8k/compile_capped.py {out} 12.5 600',
+    c = subprocess.run(f'flock /tmp/lean_ahead_{w % 2}.lock python3 {ROOT}/generator/onenot8k/compile_capped.py {out} 12.5 600',
                        shell=True, capture_output=True, text=True, env=ENV, cwd=ROOT)
     last = (c.stdout.strip().split('\n') or [''])[-1]
     if c.returncode != 0: return dict(ok=False, why='does not compile here: ' + last[-120:], how=how, facts=facts)
@@ -97,7 +104,7 @@ def one(T, w, log):
     open(f'{DIR}/{T}.lean', 'w').write(text)
     return dict(ok=True, stmt=stmt, how=how, facts=facts, gen_s=round(tg), compile=last, bytes=len(text.encode()))
 
-def work(w, minutes):
+def work(w, minutes, mode='full'):
     end = time.time() + 60 * minutes
     lf = open(f'/tmp/ahead_{w}.log', 'a')
     def log(*a):
@@ -106,17 +113,20 @@ def work(w, minutes):
     if not wording(): log('no wording file: nothing to do'); return
     while time.time() < end and not os.path.exists('/tmp/ahead_stop'):
         if busy(): time.sleep(10); continue
-        T = claim()
+        T = claim(hard=(mode == 'hard'))
         if T is None: log('the queue is done'); time.sleep(120); continue
         if os.path.exists(f'{DIR}/{T}.json'): continue
-        d = one(T, w, log)
+        d = one(T, w, log, easy=(mode == 'easy'))
+        if d.get('later'):
+            with open(f'{DIR}/hard.txt', 'a') as hf: hf.write(f'{T}\n')
+            log(hex(T), 'later (no 10-gate circuit found quickly)'); continue
         json.dump(d, open(f'{DIR}/{T}.json.new', 'w')); os.replace(f'{DIR}/{T}.json.new', f'{DIR}/{T}.json')
         log(hex(T), 'KEPT' if d['ok'] else 'no', d.get('how', ''), d.get('facts', ''), d.get('compile', d.get('why', '')))
     log('over')
 
 if __name__ == '__main__':
     if sys.argv[1] == 'work':
-        work(int(sys.argv[2]), float(sys.argv[3]) if len(sys.argv) > 3 else 95)
+        work(int(sys.argv[2]), float(sys.argv[3]) if len(sys.argv) > 3 else 95, sys.argv[4] if len(sys.argv) > 4 else 'full')
     elif sys.argv[1] == 'have':
         k = kept(open(sys.argv[2]).read())
         if not k: sys.exit(1)

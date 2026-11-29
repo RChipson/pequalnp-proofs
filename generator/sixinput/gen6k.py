@@ -92,8 +92,13 @@ def build(step, stmt, seed=1, slice_len=6, log=print):
     # 10 gates first, then 11.  (12-gate functions were tried on 28 Nov: six files in a row did not compile here
     # within seven minutes and 13 GB, so they are left alone.)
     # 11 gates are looked for first: most rows still free need 12 or more, and this passes them over in one step.
-    g = least_at(T, 11, 45)
-    if not g: log('no circuit of 11 gates found in the time: left alone'); return None
+    if os.environ.get('GEN6K_EASY'):
+        # the quick pass of ahead.py: only functions with a circuit of 10 gates, whose files compile in half a minute
+        g = least_at(T, 10, 25)
+        if not g: log('no circuit of 10 gates found quickly: left for the slow pass'); return None
+    else:
+        g = least_at(T, 11, 45)
+        if not g: log('no circuit of 11 gates found in the time: left alone'); return None
     gates, outw = g
     for k, secs in ((10, 45), (9, 25), (8, 15), (7, 10)):
         g = least_at(T, k, secs)
