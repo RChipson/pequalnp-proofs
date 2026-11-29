@@ -172,6 +172,19 @@ def three_file(step, stmt):
     if r.returncode != 0: return None, r.stdout.strip()[-100:]
     ok, last = capped(out)
     return (out, last) if ok else (None, 'does not compile here: ' + last)
+def side5_file(step, stmt):
+    # "Side-five table": a circuit or a program is searched for; the six-gate "no program" rows use the text of a
+    # merged proof (generator/sidefive)
+    d = f'{S}/desk/side5'; os.makedirs(d, exist_ok=True)
+    sf = f'{d}/stmt_{step}.txt'; open(sf, 'w').write(stmt); out = f'{d}/{step.replace("-", "_")}.lean'
+    neg = stmt.lstrip().startswith('¬')
+    if neg and 'Circuit' in stmt: return None, 'a "no circuit" row: beyond our tools'
+    script = 'generator/sidefive/gen5n.py' if neg else 'generator/sidefive/gen5c.py' if 'Circuit' in stmt else 'generator/sidefive/gen5.py'
+    try: r = subprocess.run(['python3', script, step, sf, out] + (['8'] if script.endswith('gen5c.py') else []), capture_output=True, text=True, timeout=300)
+    except subprocess.TimeoutExpired: return None, 'the search did not end in time'
+    if r.returncode != 0 or not os.path.exists(out): return None, r.stdout.strip()[-100:]
+    ok, last = capped(out)
+    return (out, r.stdout.strip()[-60:] + ' | ' + last) if ok else (None, 'does not compile here: ' + last)
 def eight_file(step, stmt):
     # the dense graphs first (generator/onenot8k/gen8k.py: the search engine of a merged proof, with this graph's
     # data); the gate-elimination chain (generator/onenot8/gen8.py) is for the sparse ones
@@ -340,6 +353,16 @@ while True:
                     log('handed back', step, 'as statement_seems_false |', rr.stdout.strip()[:80])
             else:
                 log('eight-vertex refutation row', step, ': twin not proved (', why[:120], '); handing back after 20 minutes')
+    elif title.startswith('Side-five table'):
+        if str(g.get('pr_open', '0')) not in ('0', 'None'):
+            log(step, 'side-five row with a pull request already waiting')
+        else:
+            out, why = side5_file(step, stmt)
+            if out:
+                s = subprocess.run(['bash', 'generator/submit.sh', step, out], capture_output=True, text=True, env=dict(ENV, NOCHECK='1', BG_RELEASE='1'))
+                log('SENT', step, '|', why, '|', (s.stdout + s.stderr).strip().split('\n')[-1][:200]); sent = True
+            else:
+                log('side-five row', step, ':', str(why)[:160])
     elif 'three ordered outputs' in title.lower():
         out, why = three_file(step, stmt)
         if out:

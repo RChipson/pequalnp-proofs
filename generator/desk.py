@@ -96,6 +96,13 @@ def main():
         if not g and want:
             # the reference prints the desk's reason and leases nothing; no pause follows from a refusal of one unit
             print('not leased:', ' '.join(str(d.get('note') or d.get('error') or 'no reason given').split())[:300]); return 4
+        if not g and v:
+            # a proof in hand for a unit another agent holds: the desk names when to bring it back ("or take
+            # another step"), so only this unit waits; the time is kept for the caller in /tmp/desk_retry_<unit>
+            ra = d.get('retry_after_s')
+            if isinstance(ra, (int, float)) and ra > 0: open(f'/tmp/desk_retry_{v}', 'w').write(str(time.time() + float(ra) + 5))
+            print('not leased:', ' '.join(str(d.get('note') or d.get('error') or 'no reason given').split())[:300],
+                  f'[retry after {int(ra)} s]' if isinstance(ra, (int, float)) else ''); return 4
         if not g:
             # join.txt: if no unit is handed out, ask again after the retry_after_s seconds the answer names
             ra = d.get('retry_after_s')

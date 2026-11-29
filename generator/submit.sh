@@ -54,7 +54,10 @@ if [ "$SEEN" != 0 ]; then
 fi
 
 # another job may be fetching at the same moment (the ref is then locked): in that case its result is as fresh
-git fetch -q upstream main 2>/dev/null || { sleep 2; git fetch -q upstream main 2>/dev/null || true; }
+# (not again when the last fetch is under 40 seconds old: during a large batch the fetch is most of a send's time)
+if [ ! -f .git/FETCH_HEAD ] || [ $(( $(date +%s) - $(stat -c %Y .git/FETCH_HEAD) )) -ge 40 ]; then
+  git fetch -q upstream main 2>/dev/null || { sleep 2; git fetch -q upstream main 2>/dev/null || true; }
+fi
 # the base is pinned here: other jobs may fetch again while this one runs
 BASE=$(git rev-parse upstream/main)
 # the project's stop notice, and its rule that a recorded proof is final
