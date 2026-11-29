@@ -23,6 +23,7 @@ DIR = f'{ROOT}/.pnp/ahead'
 HOLD = 'L-meta-99999999'          # the placeholder step id
 HOLD_ = HOLD.replace('-', '_')
 TAB = re.compile(r'Nat\.testBit \((\d+) \* 2 \^ 32 \+ (\d+)\)')
+sys.path.insert(0, f'{ROOT}/generator/sixinput')
 ENV = dict(os.environ, PATH=os.path.expanduser('~/.elan/bin') + ':' + os.environ['PATH'])
 
 def table_of(stmt):
@@ -90,6 +91,11 @@ def one(T, w, log, mode='full'):
             r = run(['python3', f'{ROOT}/generator/sixinput/gen6k.py', HOLD, sf, out], dict(os.environ, GEN6K_EASY='1'))
             if r.returncode != 0 and 'left for the slow pass' not in r.stdout:
                 return dict(ok=False, why='not this method: ' + r.stdout.strip()[-100:].replace('\n', ' '))
+        if mode == 'easy' and r.returncode != 0:
+            # is there a circuit of 11 gates at all?  (asked before the table engine computes its tables, which
+            # takes a minute or two and is wasted on a function of 12 gates)
+            import gen6k
+            if not gen6k.least_at(T, 11, 45): return dict(later=True)
         if r is None or r.returncode != 0:
             how = 'gen6t'
             r = run(['python3', f'{ROOT}/generator/sixinput/gen6t.py', HOLD, sf, out, '1', '11', '11' if mode == 'easy' else '12'])
