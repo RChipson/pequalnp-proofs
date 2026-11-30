@@ -158,6 +158,20 @@ def claim(rows):
                 # a minute each; the others need 12 gates and four minutes, or are out of reach)
                 fresh.sort(key=lambda g: weight6(title_table(g)))
                 fresh = fresh[:max(24, len(fresh) // 4)]
+            if INC7 and len(fresh) > 24:
+                # the functions with the fewest prime implicants and prime clauses first: they have the smaller
+                # circuits (9 or 10 gates), which is what generator/value7/gen7v.py settles
+                def w7(g):
+                    m7 = re.search(r'with table (\d+):', g.get('title', ''))
+                    if not m7: return 999
+                    T = int(m7.group(1))
+                    if T not in _w6:
+                        tp = [x for x in range(128) if T >> x & 1]; fp = [x for x in range(128) if not T >> x & 1]
+                        _w6[T] = (sum(1 for x in tp if not any(y != x and y & x == y for y in tp))
+                                  + sum(1 for x in fp if not any(y != x and y & x == x for y in fp)))
+                    return _w6[T]
+                fresh.sort(key=w7)
+                fresh = fresh[:max(24, len(fresh) // 4)]
             g = random.choice(pre if pre else rows if SEARCH else (fresh if len(fresh) > 24 else rows[:24]))
             if FAM == 'six': open('/tmp/six_active', 'w').write(g['id'])
         else:
