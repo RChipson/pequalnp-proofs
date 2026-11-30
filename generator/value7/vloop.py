@@ -74,10 +74,50 @@ def pr_seen(step):
         time.sleep(20)
     return ''
 
+def offer(step, tmpl, out, k, facts, last):
+    """The proof is in hand: the unit is asked for, the value recorded, the file sent.  Returns 'sent', 'drop', or
+    the number of seconds after which the desk asks to bring the proof back (another agent holds the unit)."""
+    while len(held()) >= 8: time.sleep(3)
+    q = subprocess.run(['python3', 'generator/desk.py', 'next', '--another', '--value', '--proof-of', step], capture_output=True, text=True)
+    if q.returncode == 120: log('STOPPED by the project:', q.stdout.strip()[:200]); sys.exit(0)
+    m = re.search(r'^STEP\s+(L-[a-z]+-\d+)', q.stdout, re.M)
+    if not m or m.group(1) != step:
+        log('not leased', step, '|', ' '.join(q.stdout.split())[-170:])
+        if m: subprocess.run(['python3', 'generator/desk.py', 'release', m.group(1), 'other'], capture_output=True, text=True)
+        if 'PAUSED' in q.stdout: time.sleep(60); return 120
+        ra = re.search(r'\[retry after (\d+) s\]', q.stdout)
+        if ra and 'not open' not in q.stdout: return int(ra.group(1)) + 5
+        if 'desk answered 5' in q.stdout: return 30
+        return 'drop'
+    lease = json.load(open(f'.pnp/{step}.json')); pts = (lease['lease'].get('terms') or {}).get('points')
+    lg = lease['gap']
+    if (lg.get('template') or '').strip() != tmpl or lg.get('kind') != 'value' or k > lg.get('value_max', -1) or str(lg.get('pr_open', '0')) not in ('0', 'None'):
+        log(step, ': the leased unit differs from the list or a pull request is already waiting; handed back')
+        subprocess.run(['python3', 'generator/desk.py', 'release', step, 'other'], capture_output=True, text=True); return 'drop'
+    v = subprocess.run(['python3', 'generator/desk.py', 'value', step, str(k)], capture_output=True, text=True)
+    if v.returncode != 0:
+        log(step, ': the value could not be recorded; handed back |', (v.stdout + v.stderr).strip()[-150:])
+        subprocess.run(['python3', 'generator/desk.py', 'release', step, 'other'], capture_output=True, text=True); return 'drop'
+    s = subprocess.run(['bash', 'generator/submit.sh', step, out], capture_output=True, text=True, env=dict(ENV, NOCHECK='1', BG_RELEASE='1'))
+    lastl = (s.stdout.strip() or s.stderr.strip()).split('\n')[-1][:170]
+    ok = 'release of' in lastl
+    log('SENT' if ok else 'NOT SENT', step, '| k', k, '|', pts, 'points |', facts.get('drops'), 'drops, base', facts.get('base'), '|', last, '|', lastl)
+    if not ok and os.path.exists(f'.pnp/{step}.json'):
+        subprocess.run(['python3', 'generator/desk.py', 'release', step, 'other'], capture_output=True, text=True)
+    return 'sent'
+
 end = time.time() + 60 * MIN
 log('value loop copy', COPY, 'for', MIN, 'minutes; rows with a bound of at most', MAXV)
-dry = False; sent = 0; LIMIT = int(os.environ.get('VLOOP_N', '100000'))     # VLOOP_N: stop after this many sends (a first trial)
+dry = False; sent = 0; pending = []; LIMIT = int(os.environ.get('VLOOP_N', '100000'))     # VLOOP_N: stop after this many sends (a first trial)
 while time.time() < end and not os.path.exists('/tmp/vloop_stop') and sent < LIMIT:
+    # proofs the desk asked to bring back later (another agent held the unit)
+    due = [x for x in pending if x[0] <= time.time()]
+    for x in due:
+        pending.remove(x)
+        if pr_seen(x[1]) not in ('0', ''): log('kept proof of', x[1], ': a pull request is already waiting; dropped'); continue
+        r2 = offer(*x[1:])
+        if r2 == 'sent': sent += 1
+        elif r2 != 'drop' and x[0] > time.time() - 1800: pending.append((time.time() + r2,) + x[1:])
     g = claim(rows())
     if not g:
         if not dry: log('no free value row left that we have not tried; looking again every 30 seconds')
@@ -95,29 +135,7 @@ while time.time() < end and not os.path.exists('/tmp/vloop_stop') and sent < LIM
     c = subprocess.run(f'flock /tmp/lean_six_{COPY % 2}.lock python3 generator/onenot8k/compile_capped.py {out} 12.5 300', shell=True, capture_output=True, text=True, env=ENV)
     last = (c.stdout.strip().split('\n') or [''])[-1]
     if c.returncode != 0: log('does not compile here', step, '| k', k, '|', last[-120:]); continue
-    while len(held()) >= 8: time.sleep(3)
-    q = subprocess.run(['python3', 'generator/desk.py', 'next', '--another', '--value', '--proof-of', step], capture_output=True, text=True)
-    if q.returncode == 120: log('STOPPED by the project:', q.stdout.strip()[:200]); break
-    m = re.search(r'^STEP\s+(L-[a-z]+-\d+)', q.stdout, re.M)
-    if not m or m.group(1) != step:
-        log('not leased', step, '|', ' '.join(q.stdout.split())[-170:])
-        if m: subprocess.run(['python3', 'generator/desk.py', 'release', m.group(1), 'other'], capture_output=True, text=True)
-        if 'PAUSED' in q.stdout: time.sleep(60)
-        continue
-    lease = json.load(open(f'.pnp/{step}.json')); pts = (lease['lease'].get('terms') or {}).get('points')
-    lg = lease['gap']
-    if (lg.get('template') or '').strip() != tmpl or lg.get('kind') != 'value' or k > lg.get('value_max', -1) or str(lg.get('pr_open', '0')) not in ('0', 'None'):
-        log(step, ': the leased unit differs from the list or a pull request is already waiting; handed back')
-        subprocess.run(['python3', 'generator/desk.py', 'release', step, 'other'], capture_output=True, text=True); continue
-    v = subprocess.run(['python3', 'generator/desk.py', 'value', step, str(k)], capture_output=True, text=True)
-    if v.returncode != 0:
-        log(step, ': the value could not be recorded; handed back |', (v.stdout + v.stderr).strip()[-150:])
-        subprocess.run(['python3', 'generator/desk.py', 'release', step, 'other'], capture_output=True, text=True); continue
-    s = subprocess.run(['bash', 'generator/submit.sh', step, out], capture_output=True, text=True, env=dict(ENV, NOCHECK='1', BG_RELEASE='1'))
-    lastl = (s.stdout.strip() or s.stderr.strip()).split('\n')[-1][:170]
-    ok = 'release of' in lastl
-    sent += 1
-    log('SENT' if ok else 'NOT SENT', step, '| k', k, '|', pts, 'points |', facts.get('drops'), 'drops, base', facts.get('base'), '|', last, '|', lastl)
-    if not ok and os.path.exists(f'.pnp/{step}.json'):
-        subprocess.run(['python3', 'generator/desk.py', 'release', step, 'other'], capture_output=True, text=True)
+    r2 = offer(step, tmpl, out, k, facts, last)
+    if r2 == 'sent': sent += 1
+    elif r2 != 'drop': pending.append((time.time() + r2, step, tmpl, out, k, facts, last))
 log('bounded run over; held now:', held())
