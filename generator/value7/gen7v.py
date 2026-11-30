@@ -374,14 +374,15 @@ def build_six(step, tmpl, n, T, L, secs, log=print, kind='value'):
         for b in (0, 1):
             T2 = restrict(n, T, i, b)
             if T2 == 0 or T2 == (1 << (1 << (n - 1))) - 1: continue
-            r = mono_at(n - 1, L - 1, T2, 12)
+            r = mono_at(n - 1, L - 1, T2, 6)
             if isinstance(r, tuple): continue                    # g has a circuit of L - 1 gates: its bound is too low
             cands.append((0 if r is None else 1, i, b, T2))
     cands.sort()
     if not cands: log(f'every restriction has a circuit of {L - 1} gates: not settled'); return None
     name, ns, fn0, tail = ends(kind, step, n, T, k, gates, outw, tmpl); ns6 = ns + '.Six'
     work = f'{S}/val/work'; os.makedirs(work, exist_ok=True)
-    for tries, (_, i, b, T2) in enumerate(cands[:int(os.environ.get('GEN7V_TRIES', '3'))]):
+    # (two restrictions are tried; when the six-input bound is 10 the compile takes minutes, so only one)
+    for tries, (_, i, b, T2) in enumerate(cands[:int(os.environ.get('GEN7V_TRIES', '2' if L <= 9 else '1'))]):
         blk = six_block(ns6, T2, L)
         if blk is None: continue
         x0, x1 = essential_pair(n, T, i); y0, y1 = two_values(n - 1, T2)

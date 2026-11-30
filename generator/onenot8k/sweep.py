@@ -328,6 +328,10 @@ def build_six(step, stmt, ready=None):
     out, r = ready if ready else gen_six(step, stmt)
     if not out: return None, r
     if getattr(r, 'pre', False): return out, r.stdout[-170:]
+    if INC7:
+        # (the stronger route of gen7v.py compiles its file itself, to choose the restriction: not compiled twice)
+        mc = re.search(r"'compiled': '(PEAK [^']* ok)'", r.stdout)
+        if mc: return out, r.stdout.strip().split('\n')[-1][-12:] + ' | ' + mc.group(1)
     # a 15-gate one-NOT file: alone on the machine (the lock of the one-NOT compiles), at most 12.5 GB and 15 minutes
     cmd = (f'flock /tmp/lean.lock python3 generator/onenot8k/compile_capped.py {out} 12.5 900' if K15 else
            f'flock /tmp/lean_six_{COPY % 2}.lock python3 generator/onenot8k/compile_capped.py {out} 40 420')
