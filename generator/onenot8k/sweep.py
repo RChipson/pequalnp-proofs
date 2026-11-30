@@ -35,19 +35,23 @@ S5 = FAM == 'side5'
 # --family tab2: "Tables A and B on n inputs: one fan-in-two AND/OR/NOT circuit of at most k gates has a wire for each"
 # (posted from 30 Nov; generator/tables2/gen2t.py finds the circuit, the kernel replays it)
 TAB2 = FAM == 'tab2'
-SIX = FAM in ('six', 'three', 'promise', 'twolit', 'k15', 'side5', 'tab2')
-FAMILY = 'Tables ' if TAB2 else ('Side-five table', 'Side-six table', 'Side-seven table', 'Side-four table') if S5 else 'At fan-in two, one NOT gate saves nothing on edges' if K15 else 'One-a-side promise: the' if FAM == 'promise' else 'The two-lit function' if FAM == 'twolit' else ('Three ordered outputs', 'On five input bits, three ordered outputs') if THREE else 'Table 2: for the monotone six-input f' if SIX else 'At fan-in two, one NOT gate saves nothing on edges'
+# --family inc7: "Increasing seven-input function with table T: each fan-in-two AND/OR/NOT circuit for it has an
+# AND/OR one no larger" (posted from 30 Nov; generator/value7/gen7v.py: a lower bound for every circuit and an
+# AND/OR circuit of that size)
+INC7 = FAM == 'inc7'
+SIX = FAM in ('six', 'three', 'promise', 'twolit', 'k15', 'side5', 'tab2', 'inc7')
+FAMILY = 'Increasing seven-input function with table' if INC7 else 'Tables ' if TAB2 else ('Side-five table', 'Side-six table', 'Side-seven table', 'Side-four table') if S5 else 'At fan-in two, one NOT gate saves nothing on edges' if K15 else 'One-a-side promise: the' if FAM == 'promise' else 'The two-lit function' if FAM == 'twolit' else ('Three ordered outputs', 'On five input bits, three ordered outputs') if THREE else 'Table 2: for the monotone six-input f' if SIX else 'At fan-in two, one NOT gate saves nothing on edges'
 MINUTES = int(sys.argv[sys.argv.index('--minutes') + 1]) if '--minutes' in sys.argv else 95
 COPY = int(sys.argv[sys.argv.index('--copy') + 1]) if '--copy' in sys.argv else 0
 T_END = time.time() + MINUTES * 60
-TRIED = f'/tmp/sweep_tried_{FAM}.txt' if SEARCH or K15 or S5 or TAB2 else '/tmp/sweep_tried_three.txt' if THREE else '/tmp/sweep_tried_six.txt' if SIX else '/tmp/sweep_tried.txt'      # rows already asked for
+TRIED = f'/tmp/sweep_tried_{FAM}.txt' if SEARCH or K15 or S5 or TAB2 or INC7 else '/tmp/sweep_tried_three.txt' if THREE else '/tmp/sweep_tried_six.txt' if SIX else '/tmp/sweep_tried.txt'      # rows already asked for
 LIST = f'{S}/gaps_sweep.json'
 HASPR = set(); TWINPR = set(); ALLG = {}
 # a later pass over the side-five rows with a longer search keeps its own list of rows tried (SIDE5_PASS=.pass2,
 # with SIDE5_SECS and SIDE5_FULL=1 for the search itself)
 if S5 and os.environ.get('SIDE5_PASS'): TRIED = TRIED[:-4] + os.environ['SIDE5_PASS'] + '.txt'
 
-LOGF = f'/tmp/loop_{FAM}_{COPY}.log' if SEARCH or K15 or S5 or TAB2 else '/tmp/loop_three.log' if THREE else ['/tmp/loop_now.log', '/tmp/loop_1.log', '/tmp/loop_2.log'][COPY % 3]     # the files the checks read
+LOGF = f'/tmp/loop_{FAM}_{COPY}.log' if SEARCH or K15 or S5 or TAB2 or INC7 else '/tmp/loop_three.log' if THREE else ['/tmp/loop_now.log', '/tmp/loop_1.log', '/tmp/loop_2.log'][COPY % 3]     # the files the checks read
 open(LOGF, 'w').close()
 def log(*a):
     line = ' '.join(str(x) for x in (time.strftime('%H:%M:%S', time.gmtime()),) + a)
@@ -252,6 +256,15 @@ def weight6(T):
 def gen_six(step, stmt):
     if K15: return gen_k15(step, stmt)
     if S5: return gen_side5(step, stmt)
+    if INC7:
+        d = f'{S}/desk/inc7'; os.makedirs(d, exist_ok=True)
+        sf = f'{d}/stmt_{step}.txt'; open(sf, 'w').write(stmt); out = f'{d}/{step.replace("-", "_")}.lean'
+        try:
+            r = subprocess.run(['python3', 'generator/value7/gen7v.py', step, sf, out], capture_output=True, text=True, timeout=1500,
+                               env=dict(os.environ, GEN7V_LOCK=f'/tmp/lean_six_{COPY % 2}.lock'))
+        except subprocess.TimeoutExpired:
+            return None, 'the search timed out'
+        return (out, r) if r.returncode == 0 else (None, ' / '.join((r.stdout + r.stderr).strip().split('\n')[-2:])[-150:])
     if TAB2:
         d = f'{S}/desk/tab2'; os.makedirs(d, exist_ok=True)
         sf = f'{d}/stmt_{step}.txt'; open(sf, 'w').write(stmt); out = f'{d}/{step.replace("-", "_")}.lean'
@@ -482,7 +495,7 @@ if SIX:
         ready = gen_six(want, stmt)
         if not ready[0]:
             if SEARCH: log('left alone', want, '|', str(ready[1])[:110])
-            elif K15 or S5 or TAB2: log('left alone', want, '|', str(ready[1])[-110:])
+            elif K15 or S5 or TAB2 or INC7: log('left alone', want, '|', str(ready[1])[-150:])
             elif not THREE: open('/tmp/sweep_six_slow.txt', 'a').write(want + '\n'); log('left alone', want, '|', str(ready[1])[-90:])
             continue
         # the public list runs minutes behind: GitHub is asked whether a pull request for this row is already waiting

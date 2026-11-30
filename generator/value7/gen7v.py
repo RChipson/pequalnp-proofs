@@ -25,6 +25,54 @@ S = '/tmp/claude-0/-home-user-pequalnp-proofs/740307a3-5578-556b-b545-0397351cd4
 TEMPLATE_FILE = 'V_meta_77436__k8'
 PAT = re.compile(r'PEqualNP\.MetaComplexity\.HasCircuitSize (\d+) \(fun x : Fin \1 → Bool => \((\d+) : ℕ\)\.testBit \(PEqualNP\.MetaComplexity\.tableIndex x\)\) @@VALUE@@')
 
+PAT_MONO = re.compile(r'^∀ s : ℕ, PEqualNP\.MetaComplexity\.HasCircuitSize (\d+) \(fun x : Fin \1 → Bool => Nat\.testBit (\d+) \(∑ i : Fin \1, if x i then 2 \^ \(i : ℕ\) else 0\)\) s → '
+                      r'∃ C : PEqualNP\.CircuitLowerBounds\.Circuit, PEqualNP\.MetaComplexity\.Monotone2 C ∧ C\.size ≤ s ∧ '
+                      r'∀ x : Fin \1 → Bool, C\.eval \(List\.ofFn x\) = Nat\.testBit \2 \(∑ i : Fin \1, if x i then 2 \^ \(i : ℕ\) else 0\)$')
+
+def kind_of(tmpl):
+    """('value', n, T) for a value row; ('mono', n, T) for a row "Increasing seven-input function with table T: each
+    fan-in-two AND/OR/NOT circuit for it has an AND/OR one no larger" (the bound "every circuit has at least m gates"
+    with an AND/OR circuit of m gates proves it); None otherwise."""
+    m = PAT.search(tmpl)
+    if m and tmpl.count('@@VALUE@@') == 2: return 'value', int(m.group(1)), int(m.group(2))
+    m = PAT_MONO.match(' '.join(tmpl.split()))
+    if m: return 'mono', int(m.group(1)), int(m.group(2))
+    return None
+
+def ends(kind, step, n, T, k, gates, outw, tmpl):
+    """(file name without .lean, namespace, the definition of fn0, the lines after the lower bound)."""
+    G = {'and': 'GateOp.and', 'or': 'GateOp.or', 'not': 'GateOp.not'}
+    wit = ', '.join(f'Gate.mk {G[op]} [{", ".join(map(str, a))}]' for op, a in gates)
+    wdef = f'def wit : PEqualNP.CircuitLowerBounds.Circuit := PEqualNP.CircuitLowerBounds.Circuit.mk [{wit}] {outw}'
+    if kind == 'value':
+        name = f'V_{step[2:].replace("-", "_")}__k{k}'; ns = f'PEqualNP.Outside.{name}'
+        fn0 = f'def fn0 (x : Fin {n} → Bool) : Bool := ({T} : ℕ).testBit (tableIndex x)'
+        tail = [wdef, '',
+                # (128 inputs: the kernel evaluates the circuit on each; the elaborator's own `decide` runs out of depth)
+                'set_option maxRecDepth 1000000 in',
+                f'theorem upper : HasCircuitSize {n} fn0 {k} :=', '  ⟨wit, by simp [wit, FanInTwo], by decide, by decide +kernel⟩', '',
+                f'end {ns}', '',
+                f'theorem {ns} : ' + str(k).join(tmpl.split('@@VALUE@@')) + ' :=',
+                f'  ⟨{ns}.upper, {ns}.lower_0⟩', '']
+    else:
+        assert all(op in ('and', 'or') for op, _ in gates)
+        name = step.replace('-', '_'); ns = f'PEqualNP.Outside.{name}'
+        body = f'Nat.testBit {T} (∑ i : Fin {n}, if x i then 2 ^ (i : ℕ) else 0)'
+        fn0 = f'def fn0 (x : Fin {n} → Bool) : Bool := {body}'
+        tail = [wdef, '',
+                'theorem wmono : PEqualNP.MetaComplexity.Monotone2 wit := by', '  simp [wit, PEqualNP.MetaComplexity.Monotone2]', '',
+                'set_option maxRecDepth 1000000 in',
+                f'theorem weval : ∀ x : Fin {n} → Bool, wit.eval (List.ofFn x) = {body} := by', '  decide +kernel', '',
+                f'theorem wsize : wit.size = {k} := rfl', '',
+                f'end {ns}', '',
+                # every circuit for the function has at least k gates, and here is an AND/OR circuit of k gates
+                f'theorem {ns} : {tmpl} := by',
+                '  intro s h',
+                f'  have hk : {k} ≤ s := {ns}.lower_0 s h',
+                f'  refine ⟨{ns}.wit, {ns}.wmono, ?_, {ns}.weval⟩',
+                f'  rw [{ns}.wsize]; exact hk', '']
+    return name, ns, fn0, tail
+
 def enc2(n, s, T, rows=None):
     """The library formula LinkN.enc2 n s g rows for the function with table T (g r = bit r of T), clause by
     clause in the order of the Lean definition: the project's notes/data/lrat-link/gennot.py with the function
@@ -302,20 +350,23 @@ def six_block(ns6, T6, c, seed=1, slice_len=6):
     text = (head + tail).replace('PEqualNP.Outside.' + SIX_TEMPLATE, ns6).rstrip() + f'\n\nend {ns6}\n'
     return text
 
-def build_six(step, tmpl, n, T, L, secs, log=print):
+def build_six(step, tmpl, n, T, L, secs, log=print, kind='value'):
     """The stronger route for a monotone function whose size is one more than the chain proves: a circuit of L + 1
     gates, a six-input restriction g (one input fixed) with no circuit of L - 1 gates in sight, the bound "at
     least L gates" for g by the search of L_meta_36404, and essential_drop for the last step.  The file is compiled
     here (the search inside Lean decides whether g really needs L gates); the first restriction that compiles is
     kept.  Returns (text, facts) or None."""
     if not is_mono(n, T): log('not monotone: only the chain applies'); return None
-    k = L + 1
-    if L < 6: return None
     t0 = time.time()
-    w = mono_at(n, k, T, float(os.environ.get('GEN7V_SECS2', '60')))
-    if not isinstance(w, tuple): log(f'no circuit of {k} gates found either: not settled'); return None
+    # the least size with an AND/OR circuit in sight, up to three above the chain's bound (and at most 11: the
+    # six-input search is asked for one less, and 10 is the most it does within the checker's time)
+    k = None
+    for kk in range(max(L + 1, 7), min(L + 4, 12)):
+        w = mono_at(n, kk, T, float(os.environ.get('GEN7V_SECS2', '45')))
+        if isinstance(w, tuple): k = kk; break
+    if k is None: log(f'no AND/OR circuit of up to {min(L + 3, 11)} gates found: not settled'); return None
     gates, outw = w
-    if len(gates) != k: log('a circuit smaller than the chain bound?'); return None
+    L = k - 1            # from here on: the bound asked of the six-input function
     assert all(run(gates, outw, n, x) == (T >> x) & 1 for x in range(1 << n))
     cands = []
     for i in range(n):
@@ -328,9 +379,7 @@ def build_six(step, tmpl, n, T, L, secs, log=print):
             cands.append((0 if r is None else 1, i, b, T2))
     cands.sort()
     if not cands: log(f'every restriction has a circuit of {L - 1} gates: not settled'); return None
-    name = f'V_{step[2:].replace("-", "_")}__k{k}'; ns = f'PEqualNP.Outside.{name}'; ns6 = ns + '.Six'
-    G = {'and': 'GateOp.and', 'or': 'GateOp.or', 'not': 'GateOp.not'}
-    wit = ', '.join(f'Gate.mk {G[op]} [{", ".join(map(str, a))}]' for op, a in gates)
+    name, ns, fn0, tail = ends(kind, step, n, T, k, gates, outw, tmpl); ns6 = ns + '.Six'
     work = f'{S}/val/work'; os.makedirs(work, exist_ok=True)
     for tries, (_, i, b, T2) in enumerate(cands[:int(os.environ.get('GEN7V_TRIES', '3'))]):
         blk = six_block(ns6, T2, L)
@@ -346,7 +395,7 @@ def build_six(step, tmpl, n, T, L, secs, log=print):
                blk,
                f'namespace {ns}',
                'open PEqualNP.CircuitLowerBounds PEqualNP.MetaComplexity', '',
-               f'def fn0 (x : Fin {n} → Bool) : Bool := ({T} : ℕ).testBit (tableIndex x)',
+               fn0,
                f'def fn1 (x : Fin {n - 1} → Bool) : Bool := Nat.testBit ({T2 >> 32} * 2 ^ 32 + {T2 & 0xffffffff}) (tableIndex x)', '',
                template(),
                f'theorem bridge1 : ∀ x : Fin {n - 1} → Bool, fn1 x = Six.F x := by', '  intro x; rfl', '',
@@ -367,12 +416,7 @@ def build_six(step, tmpl, n, T, L, secs, log=print):
                f'    (rowVec {n} {x0}) (rowVec {n} {x1}) (by decide) (by decide)',
                f'    (rowVec {n - 1} {y0}) (rowVec {n - 1} {y1}) (by decide)',
                f'    {L} lower_1', '',
-               f'def wit : PEqualNP.CircuitLowerBounds.Circuit := PEqualNP.CircuitLowerBounds.Circuit.mk [{wit}] {outw}', '',
-               'set_option maxRecDepth 1000000 in',
-               f'theorem upper : HasCircuitSize {n} fn0 {k} :=', '  ⟨wit, by simp [wit, FanInTwo], by decide, by decide +kernel⟩', '',
-               f'end {ns}', '',
-               f'theorem {ns} : ' + str(k).join(tmpl.split('@@VALUE@@')) + ' :=',
-               f'  ⟨{ns}.upper, {ns}.lower_0⟩', '']
+               ] + tail
         text = '\n'.join(out)
         path = f'{work}/{name}.lean'; open(path, 'w').write(text)
         env = dict(os.environ, PATH=os.path.expanduser('~/.elan/bin') + ':' + os.environ['PATH'])
@@ -386,10 +430,11 @@ def build_six(step, tmpl, n, T, L, secs, log=print):
     log('no restriction gave a file that compiles: not settled'); return None
 
 def build(step, tmpl, secs=300, log=print):
-    m = PAT.search(tmpl)
-    if not m or tmpl.count('@@VALUE@@') != 2: log('not a row of this family'); return None
-    n, T = int(m.group(1)), int(m.group(2))
+    kd = kind_of(tmpl)
+    if not kd: log('not a row of this family'); return None
+    kind, n, T = kd
     if n != 7: log('not seven inputs'); return None
+    if kind == 'mono' and not is_mono(n, T): log('not an increasing function'); return None
     if any(essential_pair(n, T, i) is None for i in range(n)): log('the function ignores an input: not this method'); return None
     t0 = time.time()
     bound, cost, _ = best(n, T)
@@ -401,7 +446,7 @@ def build(step, tmpl, secs=300, log=print):
     if not isinstance(gates, tuple):
         # the chain's bound is not the size (or no circuit of that size was found in the time): the stronger route
         if os.environ.get('GEN7V_SIX', '1') == '1':
-            r6 = build_six(step, tmpl, n, T, bound, secs, log)
+            r6 = build_six(step, tmpl, n, T, bound, secs, log, kind)
             if r6: return r6
         log(f'no circuit of {bound} gates' + (f' found in {int(lim)} seconds' if gates == 'timeout' else ': the chain bound is not the size') + '; not settled'); return None
     gates, outw = gates
@@ -415,8 +460,7 @@ def build(step, tmpl, secs=300, log=print):
         if pl[0] != 'drop': break
         chain.append((nn - 1, pl[3]))
     d = len(chain) - 1; last = plans[-1]; nb, Tb = chain[-1]
-    name = f'V_{step[2:].replace("-", "_")}__k{k}'
-    ns = f'PEqualNP.Outside.{name}'
+    name, ns, fn0, tail = ends(kind, step, n, T, k, gates, outw, tmpl)
     out = ['import PEqualNP.Defs', 'import PEqualNP.Library.LRAT.LinkN2', '',
            f'-- The proof text is that of the merged {TEMPLATE_FILE} (Hemmurs, pull request 78209, same repository, Apache-2.0):',
            '-- a circuit of the claimed size, and for the lower bound a chain of restrictions, each fixing one input the',
@@ -426,7 +470,7 @@ def build(step, tmpl, secs=300, log=print):
            f'namespace {ns}',
            'open PEqualNP.CircuitLowerBounds PEqualNP.MetaComplexity PEqualNP.Library.LRAT PEqualNP.Library.LRAT.LinkN', '']
     for j, (nn, TT) in enumerate(chain):
-        out.append(f'def fn{j} (x : Fin {nn} → Bool) : Bool := ({TT} : ℕ).testBit (tableIndex x)')
+        out.append(fn0 if j == 0 else f'def fn{j} (x : Fin {nn} → Bool) : Bool := ({TT} : ℕ).testBit (tableIndex x)')
     out += ['', template()]
     info = ''
     if last[0] == 'base':
@@ -454,15 +498,7 @@ def build(step, tmpl, secs=300, log=print):
                 f'    {bnd} lower_{j + 1}', '']
         bnd += 1
     assert bnd == k
-    G = {'and': 'GateOp.and', 'or': 'GateOp.or', 'not': 'GateOp.not'}
-    wit = ', '.join(f'Gate.mk {G[op]} [{", ".join(map(str, a))}]' for op, a in gates)
-    out += [f'def wit : PEqualNP.CircuitLowerBounds.Circuit := PEqualNP.CircuitLowerBounds.Circuit.mk [{wit}] {outw}', '',
-            # (128 inputs: the kernel evaluates the circuit on each; the elaborator's own `decide` runs out of depth)
-            'set_option maxRecDepth 1000000 in',
-            f'theorem upper : HasCircuitSize {n} fn0 {k} :=', '  ⟨wit, by simp [wit, FanInTwo], by decide, by decide +kernel⟩', '',
-            f'end {ns}', '',
-            f'theorem {ns} : ' + str(k).join(tmpl.split('@@VALUE@@')) + ' :=',
-            f'  ⟨{ns}.upper, {ns}.lower_0⟩', '']
+    out += tail
     return '\n'.join(out), dict(k=k, drops=d, base=(nb, mb), info=info, secs=round(time.time() - t0))
 
 if __name__ == '__main__':

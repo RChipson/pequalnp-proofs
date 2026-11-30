@@ -403,6 +403,20 @@ while True:
                 rr = subprocess.run(['python3', 'generator/desk.py', 'release', step, 'other'], capture_output=True, text=True)
                 log('value row', step, ': bound', g.get('value_max'), '|', str(why)[:120], '| handed back |', rr.stdout.strip()[:50])
                 time.sleep(20)
+    elif title.startswith('Increasing seven-input function with table'):
+        if str(g.get('pr_open', '0')) not in ('0', 'None'):
+            log(step, 'seven-input row with a pull request already waiting')
+        else:
+            d7 = f'{S}/desk/inc7'; os.makedirs(d7, exist_ok=True)
+            sf7 = f'{d7}/stmt_{step}.txt'; open(sf7, 'w').write(stmt); out7 = f'{d7}/{step.replace("-", "_")}.lean'
+            try: r7 = subprocess.run(['python3', 'generator/value7/gen7v.py', step, sf7, out7], capture_output=True, text=True, timeout=1500)
+            except subprocess.TimeoutExpired: r7 = None
+            ok7, last7 = capped(out7) if r7 is not None and r7.returncode == 0 else (False, '')
+            if ok7:
+                s = subprocess.run(['bash', 'generator/submit.sh', step, out7], capture_output=True, text=True, env=dict(ENV, NOCHECK='1', BG_RELEASE='1'))
+                log('SENT', step, '|', r7.stdout.strip().split('\n')[-2][-90:], '|', last7, '|', (s.stdout.strip() or s.stderr.strip()).split('\n')[-1][:200]); sent = True
+            else:
+                log('seven-input row', step, ':', (' / '.join(r7.stdout.strip().split('\n')[-2:]) if r7 is not None else 'timed out')[:160])
     elif title.startswith('Tables ') and 'has a wire for each' in title:
         if str(g.get('pr_open', '0')) not in ('0', 'None'):
             log(step, 'two-table row with a pull request already waiting')
