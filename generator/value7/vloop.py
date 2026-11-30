@@ -77,7 +77,7 @@ def pr_seen(step):
 def offer(step, tmpl, out, k, facts, last):
     """The proof is in hand: the unit is asked for, the value recorded, the file sent.  Returns 'sent', 'drop', or
     the number of seconds after which the desk asks to bring the proof back (another agent holds the unit)."""
-    while len(held()) >= 8: time.sleep(3)
+    while len(held()) >= 5: time.sleep(3)      # join.txt: up to five units held at a time
     q = subprocess.run(['python3', 'generator/desk.py', 'next', '--another', '--value', '--proof-of', step], capture_output=True, text=True)
     if q.returncode == 120: log('STOPPED by the project:', q.stdout.strip()[:200]); sys.exit(0)
     m = re.search(r'^STEP\s+(L-[a-z]+-\d+)', q.stdout, re.M)

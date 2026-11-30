@@ -381,7 +381,7 @@ def send_proved(step, src, stmt):
     free = {g['id']: g for g in free_rows()}
     if step in free and (free[step].get('statement') or '').strip() != stmt:
         log('proved', step, ': the statement on the list differs; left unsent'); return False
-    while len(held()) >= 8: time.sleep(3)
+    while len(held()) >= 5: time.sleep(3)      # join.txt: up to five units held at a time
     time.sleep(0.5 * (COPY % 4))
     r = subprocess.run(['python3', 'generator/desk.py', 'next', '--another', '--proof-of', step], capture_output=True, text=True)
     if r.returncode == 120: log('STOPPED by the project:', r.stdout.strip()[:200]); sys.exit(0)
