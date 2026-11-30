@@ -101,9 +101,21 @@ def circuit_at(n, s, T, secs=None):
     nv, F = enc2(n, s, T)
     R = 1 << n; A = R + n + s + 2
     ix = lambda kd, j, a: (kd * (s + 1) + j) * A + a
-    with Cadical153(bootstrap_with=F) as sol:
-        if not sol.solve(): return None
-        mod = set(v for v in sol.get_model() if v > 0)
+    if secs is None:
+        with Cadical153(bootstrap_with=F) as sol:
+            if not sol.solve(): return None
+            mod = set(v for v in sol.get_model() if v > 0)
+    else:
+        # with a time limit (the seven-input search: a circuit of the chain's bound is found in seconds when there
+        # is one; showing that there is none can take a minute and settles nothing)
+        import threading
+        from pysat.solvers import Glucose4
+        with Glucose4(bootstrap_with=F) as sol:
+            tm = threading.Timer(secs, lambda: sol.interrupt()); tm.start()
+            ans = sol.solve_limited(expect_interrupt=True); tm.cancel()
+            if ans is None: return 'timeout'
+            if not ans: return None
+            mod = set(v for v in sol.get_model() if v > 0)
     val = lambda v: (v + 1) in mod
     gates = []; wire = {}                     # padding gates are left out; wire: position in the model -> wire number
     for k in range(n): wire[k] = k
@@ -222,7 +234,8 @@ def build(step, tmpl, secs=300, log=print):
     bound, cost, _ = best(n, T)
     log(f'chain bound {bound} ({round(time.time() - t0)} s)')
     # the circuit: the bound itself must be reached
-    gates = circuit_at(n, bound, T) if bound >= 1 else None
+    gates = circuit_at(n, bound, T, 40) if bound >= 1 else None
+    if gates == 'timeout': log(f'no circuit of {bound} gates found in 40 seconds: not settled'); return None
     if not gates: log(f'no circuit of {bound} gates: the chain bound is not the size; not settled'); return None
     gates, outw = gates
     if len(gates) != bound: log('a smaller circuit than the bound?'); return None
