@@ -190,9 +190,11 @@ while time.time() < end and not os.path.exists('/tmp/vloop_stop') and sent < LIM
     def back(why):
         if leased: subprocess.run(['python3', 'generator/desk.py', 'release', step, 'other'], capture_output=True, text=True)
     msgs = []
+    # (rows with a loose bound from the hub, 13 and more, have sizes of about 12: only the quick chain is tried there)
+    os.environ['GEN7V_SIX'] = '1' if g['value_max'] <= 12 else '0'
     try: r = gen7v.build(step, tmpl, 120, log=msgs.append)
     except Exception as e: r = None; msgs.append('error: ' + repr(e)[:120])
-    if not r: back('no proof'); log('left alone' + (' (handed back)' if leased else ''), step, '| bound', g['value_max'], '|', (msgs[-1] if msgs else '')[:110]); continue
+    if not r: back('no proof'); log('left alone' + (' (handed back)' if leased else ''), step, '| bound', g['value_max'], '|', ' / '.join(msgs[-2:])[:170]); continue
     text, facts = r; k = facts['k']
     out = f'{OUT}/V_{step[2:].replace("-", "_")}__k{k}.lean'
     open(out, 'w').write(text)
