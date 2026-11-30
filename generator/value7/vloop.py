@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""Works through the value rows "The 7-input function with table T has an AND/OR/NOT circuit of fan-in two with at
+most VALUE gates, and none smaller" on the public list, as https://pequalnp.com/join.txt asks for a value unit:
+
+  1. the proof is made first (generator/value7/gen7v.py: the least k and the file) and compiled here;
+  2. the unit is asked for by name with the proof in hand (generator/desk.py next --another --value --proof-of);
+  3. the value is recorded (generator/desk.py value <unit> <k>, which names the file V_<gap>__k<k>.lean and fixes the
+     statement, as tools/pnp.sh value does) and the file is sent with generator/submit.sh; the lease is released as
+     submitted once the pull request shows.
+
+Only rows with a known bound of at most 12 gates are tried (the method settles about three in four of those in
+seconds, none of the larger ones).  A row another team has a pull request for is left alone.
+
+  python3 generator/value7/vloop.py --minutes 95 --copy 0
+"""
+import fcntl, json, os, random, re, subprocess, sys, time
+ROOT = '/home/user/pequalnp-proofs'
+S = '/tmp/claude-0/-home-user-pequalnp-proofs/740307a3-5578-556b-b545-0397351cd4f4/scratchpad'
+sys.path.insert(0, f'{ROOT}/generator/value7')
+import gen7v
+MIN = float(sys.argv[sys.argv.index('--minutes') + 1]) if '--minutes' in sys.argv else 95
+COPY = int(sys.argv[sys.argv.index('--copy') + 1]) if '--copy' in sys.argv else 0
+MAXV = int(os.environ.get('VLOOP_MAX', '12'))
+LIST = f'{S}/gaps_sweep.json'
+TRIED = '/tmp/vloop_tried.txt'
+OUT = f'{S}/val/out'
+ENV = dict(os.environ, PATH=os.path.expanduser('~/.elan/bin') + ':' + os.environ['PATH'])
+LOGF = f'/tmp/loop_value_{COPY}.log'
+os.chdir(ROOT); os.makedirs(OUT, exist_ok=True)
+open(LOGF, 'w').close()
+def log(*a):
+    with open(LOGF, 'a') as f: f.write(time.strftime('%H:%M:%S ', time.gmtime()) + ' '.join(str(x) for x in a) + '\n')
+
+def held():
+    return sorted(f[:-5] for f in os.listdir('.pnp') if f.endswith('.json') and not f.startswith('.'))
+
+def rows():
+    if not os.path.exists(LIST) or time.time() - os.path.getmtime(LIST) > 25:
+        subprocess.run(['curl', '-s', '-m', '60', 'https://data.pequalnp.com/data/desk/gaps.json', '-o', LIST + f'.v{COPY}'], capture_output=True)
+        try: json.load(open(LIST + f'.v{COPY}')); os.replace(LIST + f'.v{COPY}', LIST)
+        except Exception: pass
+    try: gaps = json.load(open(LIST))['gaps']
+    except Exception: return []
+    return [g for g in gaps if g.get('kind') == 'value' and re.match(r'The 7-input function with table \d+ has an AND/OR/NOT circuit', g.get('title') or '')
+            and isinstance(g.get('value_max'), int) and g['value_max'] <= MAXV
+            and str(g.get('pr_open', '0')) in ('0', 'None') and not g.get('held_now')]      # (the desk says whether it hands a row out)
+
+def claim(rs):
+    with open(TRIED, 'a+') as f:
+        fcntl.flock(f, fcntl.LOCK_EX); f.seek(0); done = set(f.read().split())
+        rs = [g for g in rs if g['id'] not in done]
+        if not rs: return None
+        # rows the list shows as offerable (or too new to carry the flag) before the others; then the smaller bounds
+        key = lambda g: (g.get('offerable_now') is False, g['value_max'])
+        lo = min(key(g) for g in rs)
+        g = random.choice([g for g in rs if key(g) == lo])
+        f.write(g['id'] + '\n'); f.flush(); return g
+
+def pr_seen(step):
+    # GitHub allows 30 searches a minute for all loops together: the calls are spaced under one lock, and only a
+    # plain number counts as an answer (the same lock file as generator/onenot8k/sweep.py)
+    for attempt in range(6):
+        with open('/tmp/gh_search.lock', 'a+') as f:
+            fcntl.flock(f, fcntl.LOCK_EX); f.seek(0)
+            try: last = float(f.read().strip() or 0)
+            except Exception: last = 0
+            wait = last + 2.4 - time.time()
+            if wait > 0: time.sleep(wait)
+            r = subprocess.run(['gh', 'api', '-X', 'GET', 'search/issues', '-f', f'q=repo:open-goat/pequalnp-proofs is:pr in:title {step}',
+                                '--jq', '[.items[] | select(.title | startswith("' + step + '"))] | length'], capture_output=True, text=True)
+            f.seek(0); f.truncate(); f.write(str(time.time())); f.flush()
+        out = r.stdout.strip()
+        if r.returncode == 0 and out.isdigit(): return out
+        time.sleep(20)
+    return ''
+
+end = time.time() + 60 * MIN
+log('value loop copy', COPY, 'for', MIN, 'minutes; rows with a bound of at most', MAXV)
+dry = False; sent = 0; LIMIT = int(os.environ.get('VLOOP_N', '100000'))     # VLOOP_N: stop after this many sends (a first trial)
+while time.time() < end and not os.path.exists('/tmp/vloop_stop') and sent < LIMIT:
+    g = claim(rows())
+    if not g:
+        if not dry: log('no free value row left that we have not tried; looking again every 30 seconds')
+        dry = True; time.sleep(30); continue
+    dry = False
+    step = g['id']; tmpl = (g.get('template') or '').strip()
+    if pr_seen(step) not in ('0', ''): log('left alone', step, '| a pull request for it is already waiting'); continue
+    msgs = []
+    try: r = gen7v.build(step, tmpl, 120, log=msgs.append)
+    except Exception as e: r = None; msgs.append('error: ' + repr(e)[:120])
+    if not r: log('left alone', step, '| bound', g['value_max'], '|', (msgs[-1] if msgs else '')[:110]); continue
+    text, facts = r; k = facts['k']
+    out = f'{OUT}/V_{step[2:].replace("-", "_")}__k{k}.lean'
+    open(out, 'w').write(text)
+    c = subprocess.run(f'flock /tmp/lean_six_{COPY % 2}.lock python3 generator/onenot8k/compile_capped.py {out} 12.5 300', shell=True, capture_output=True, text=True, env=ENV)
+    last = (c.stdout.strip().split('\n') or [''])[-1]
+    if c.returncode != 0: log('does not compile here', step, '| k', k, '|', last[-120:]); continue
+    while len(held()) >= 8: time.sleep(3)
+    q = subprocess.run(['python3', 'generator/desk.py', 'next', '--another', '--value', '--proof-of', step], capture_output=True, text=True)
+    if q.returncode == 120: log('STOPPED by the project:', q.stdout.strip()[:200]); break
+    m = re.search(r'^STEP\s+(L-[a-z]+-\d+)', q.stdout, re.M)
+    if not m or m.group(1) != step:
+        log('not leased', step, '|', ' '.join(q.stdout.split())[-170:])
+        if m: subprocess.run(['python3', 'generator/desk.py', 'release', m.group(1), 'other'], capture_output=True, text=True)
+        if 'PAUSED' in q.stdout: time.sleep(60)
+        continue
+    lease = json.load(open(f'.pnp/{step}.json')); pts = (lease['lease'].get('terms') or {}).get('points')
+    lg = lease['gap']
+    if (lg.get('template') or '').strip() != tmpl or lg.get('kind') != 'value' or k > lg.get('value_max', -1) or str(lg.get('pr_open', '0')) not in ('0', 'None'):
+        log(step, ': the leased unit differs from the list or a pull request is already waiting; handed back')
+        subprocess.run(['python3', 'generator/desk.py', 'release', step, 'other'], capture_output=True, text=True); continue
+    v = subprocess.run(['python3', 'generator/desk.py', 'value', step, str(k)], capture_output=True, text=True)
+    if v.returncode != 0:
+        log(step, ': the value could not be recorded; handed back |', (v.stdout + v.stderr).strip()[-150:])
+        subprocess.run(['python3', 'generator/desk.py', 'release', step, 'other'], capture_output=True, text=True); continue
+    s = subprocess.run(['bash', 'generator/submit.sh', step, out], capture_output=True, text=True, env=dict(ENV, NOCHECK='1', BG_RELEASE='1'))
+    lastl = (s.stdout.strip() or s.stderr.strip()).split('\n')[-1][:170]
+    ok = 'release of' in lastl
+    sent += 1
+    log('SENT' if ok else 'NOT SENT', step, '| k', k, '|', pts, 'points |', facts.get('drops'), 'drops, base', facts.get('base'), '|', last, '|', lastl)
+    if not ok and os.path.exists(f'.pnp/{step}.json'):
+        subprocess.run(['python3', 'generator/desk.py', 'release', step, 'other'], capture_output=True, text=True)
+log('bounded run over; held now:', held())
