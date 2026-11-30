@@ -185,6 +185,29 @@ def three_file(step, stmt):
     if r.returncode != 0: return None, r.stdout.strip()[-100:]
     ok, last = capped(out)
     return (out, last) if ok else (None, 'does not compile here: ' + last)
+def value7_file(step, tmpl):
+    # a value unit "The 7-input function with table T has an AND/OR/NOT circuit ... at most VALUE gates, and none
+    # smaller": generator/value7/gen7v.py finds the least k and writes the file (a restriction chain down to a small
+    # refuted function); it settles about three in four rows with a small bound
+    d = f'{S}/val/out'; os.makedirs(d, exist_ok=True)
+    tf = f'{d}/tmpl_{step}.txt'; open(tf, 'w').write(tmpl); tmp = f'{d}/tmp_{step}.lean'
+    try: r = subprocess.run(['python3', 'generator/value7/gen7v.py', step, tf, tmp], capture_output=True, text=True, timeout=300)
+    except subprocess.TimeoutExpired: return None, None, 'the search did not end in time'
+    m = re.search(r'^VALUE (\d+)$', r.stdout, re.M)
+    if r.returncode != 0 or not m: return None, None, r.stdout.strip()[-100:].replace('\n', ' ')
+    k = int(m.group(1)); out = f'{d}/V_{step[2:].replace("-", "_")}__k{k}.lean'
+    os.replace(tmp, out)
+    ok, last = capped(out)
+    return (out, k, last) if ok else (None, None, 'does not compile here: ' + last)
+def tab2_file(step, stmt):
+    # "Tables A and B on n inputs: one circuit of at most k gates has a wire for each" (generator/tables2/gen2t.py)
+    d = f'{S}/desk/tab2'; os.makedirs(d, exist_ok=True)
+    sf = f'{d}/stmt_{step}.txt'; open(sf, 'w').write(stmt); out = f'{d}/{step.replace("-", "_")}.lean'
+    try: r = subprocess.run(['python3', 'generator/tables2/gen2t.py', step, sf, out, '75'], capture_output=True, text=True, timeout=300)
+    except subprocess.TimeoutExpired: return None, 'the search did not end in time'
+    if r.returncode != 0 or not os.path.exists(out): return None, r.stdout.strip()[-100:]
+    ok, last = capped(out)
+    return (out, r.stdout.strip()[-60:] + ' | ' + last) if ok else (None, 'does not compile here: ' + last)
 def side5_file(step, stmt):
     # "Side-five table": a circuit or a program is searched for; the six-gate "no program" rows use the text of a
     # merged proof (generator/sidefive)
@@ -366,6 +389,30 @@ while True:
                     log('handed back', step, 'as statement_seems_false |', rr.stdout.strip()[:80])
             else:
                 log('eight-vertex refutation row', step, ': twin not proved (', why[:120], '); handing back after 20 minutes')
+    elif g.get('kind') == 'value' and re.match(r'The 7-input function with table \d+ has an AND/OR/NOT circuit', title):
+        if str(g.get('pr_open', '0')) not in ('0', 'None'):
+            log(step, 'value row with a pull request already waiting')
+        else:
+            out, k, why = value7_file(step, (g.get('template') or '').strip())
+            if out:
+                v = subprocess.run(['python3', 'generator/desk.py', 'value', step, str(k)], capture_output=True, text=True)
+                s = subprocess.run(['bash', 'generator/submit.sh', step, out], capture_output=True, text=True, env=dict(ENV, NOCHECK='1', BG_RELEASE='1'))
+                log('SENT', step, '| value', k, '|', why, '|', (s.stdout.strip() or s.stderr.strip()).split('\n')[-1][:200]); sent = True
+            else:
+                # (a hard-level unit is not handed back by the general rule below: it goes back here, at once)
+                rr = subprocess.run(['python3', 'generator/desk.py', 'release', step, 'other'], capture_output=True, text=True)
+                log('value row', step, ': bound', g.get('value_max'), '|', str(why)[:120], '| handed back |', rr.stdout.strip()[:50])
+                time.sleep(20)
+    elif title.startswith('Tables ') and 'has a wire for each' in title:
+        if str(g.get('pr_open', '0')) not in ('0', 'None'):
+            log(step, 'two-table row with a pull request already waiting')
+        else:
+            out, why = tab2_file(step, stmt)
+            if out:
+                s = subprocess.run(['bash', 'generator/submit.sh', step, out], capture_output=True, text=True, env=dict(ENV, NOCHECK='1', BG_RELEASE='1'))
+                log('SENT', step, '|', why, '|', (s.stdout.strip() or s.stderr.strip()).split('\n')[-1][:200]); sent = True
+            else:
+                log('two-table row', step, ':', str(why)[:160])
     elif title.startswith(('Side-five table', 'Side-six table', 'Side-seven table', 'Side-four table')):
         if str(g.get('pr_open', '0')) not in ('0', 'None'):
             log(step, 'side-five row with a pull request already waiting')

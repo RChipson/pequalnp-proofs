@@ -74,14 +74,28 @@ def pr_seen(step):
         time.sleep(20)
     return ''
 
-def offer(step, tmpl, out, k, facts, last):
-    """The proof is in hand: the unit is asked for, the value recorded, the file sent.  Returns 'sent', 'drop', or
-    the number of seconds after which the desk asks to bring the proof back (another agent holds the unit)."""
+def take(step):
+    """The unit is asked for by name before it is proved (join.txt: take the unit from the desk before you prove it).
+    Returns 'leased', 'proof' (the desk hands new units only against a finished proof just now), or 'no'."""
     while len(held()) >= 5: time.sleep(3)      # join.txt: up to five units held at a time
-    q = subprocess.run(['python3', 'generator/desk.py', 'next', '--another', '--value', '--proof-of', step], capture_output=True, text=True)
+    q = subprocess.run(['python3', 'generator/desk.py', 'next', '--another', '--value', '--unit', step], capture_output=True, text=True)
     if q.returncode == 120: log('STOPPED by the project:', q.stdout.strip()[:200]); sys.exit(0)
     m = re.search(r'^STEP\s+(L-[a-z]+-\d+)', q.stdout, re.M)
-    if not m or m.group(1) != step:
+    if m and m.group(1) == step: return 'leased'
+    if m: subprocess.run(['python3', 'generator/desk.py', 'release', m.group(1), 'other'], capture_output=True, text=True)
+    if 'have=proof' in q.stdout or 'PAUSED' in q.stdout: return 'proof'
+    log('not leased', step, '|', ' '.join(q.stdout.split())[-150:])
+    return 'no'
+
+def offer(step, tmpl, out, k, facts, last, leased=False):
+    """The proof is in hand: the unit is asked for (unless it is leased already), the value recorded, the file sent.
+    Returns 'sent', 'drop', or the number of seconds after which the desk asks to bring the proof back (another
+    agent holds the unit)."""
+    while not leased and len(held()) >= 5: time.sleep(3)      # join.txt: up to five units held at a time
+    q = subprocess.run(['python3', 'generator/desk.py', 'next', '--another', '--value', '--proof-of', step], capture_output=True, text=True) if not leased else None
+    if q is not None and q.returncode == 120: log('STOPPED by the project:', q.stdout.strip()[:200]); sys.exit(0)
+    m = re.search(r'^STEP\s+(L-[a-z]+-\d+)', q.stdout, re.M) if q is not None else None
+    if q is not None and (not m or m.group(1) != step):
         log('not leased', step, '|', ' '.join(q.stdout.split())[-170:])
         if m: subprocess.run(['python3', 'generator/desk.py', 'release', m.group(1), 'other'], capture_output=True, text=True)
         if 'PAUSED' in q.stdout: time.sleep(60); return 120
@@ -125,17 +139,29 @@ while time.time() < end and not os.path.exists('/tmp/vloop_stop') and sent < LIM
     dry = False
     step = g['id']; tmpl = (g.get('template') or '').strip()
     if pr_seen(step) not in ('0', ''): log('left alone', step, '| a pull request for it is already waiting'); continue
+    # the unit is taken first (it is then ours alone while the proof is made); when the desk hands new units only
+    # against a finished proof, the proof is made first and offered with it
+    def _until(f):
+        try: return float(open(f).read())
+        except Exception: return 0
+    leased = False
+    if time.time() >= max(_until('/tmp/desk_proof_only_until'), _until('/tmp/desk_paused_until')):
+        t = take(step)
+        if t == 'no': continue
+        leased = (t == 'leased')
+    def back(why):
+        if leased: subprocess.run(['python3', 'generator/desk.py', 'release', step, 'other'], capture_output=True, text=True)
     msgs = []
     try: r = gen7v.build(step, tmpl, 120, log=msgs.append)
     except Exception as e: r = None; msgs.append('error: ' + repr(e)[:120])
-    if not r: log('left alone', step, '| bound', g['value_max'], '|', (msgs[-1] if msgs else '')[:110]); continue
+    if not r: back('no proof'); log('left alone' + (' (handed back)' if leased else ''), step, '| bound', g['value_max'], '|', (msgs[-1] if msgs else '')[:110]); continue
     text, facts = r; k = facts['k']
     out = f'{OUT}/V_{step[2:].replace("-", "_")}__k{k}.lean'
     open(out, 'w').write(text)
     c = subprocess.run(f'flock /tmp/lean_six_{COPY % 2}.lock python3 generator/onenot8k/compile_capped.py {out} 12.5 300', shell=True, capture_output=True, text=True, env=ENV)
     last = (c.stdout.strip().split('\n') or [''])[-1]
-    if c.returncode != 0: log('does not compile here', step, '| k', k, '|', last[-120:]); continue
-    r2 = offer(step, tmpl, out, k, facts, last)
+    if c.returncode != 0: back('no compile'); log('does not compile here', step, '| k', k, '|', last[-120:]); continue
+    r2 = offer(step, tmpl, out, k, facts, last, leased)
     if r2 == 'sent': sent += 1
     elif r2 != 'drop': pending.append((time.time() + r2, step, tmpl, out, k, facts, last))
 log('bounded run over; held now:', held())
