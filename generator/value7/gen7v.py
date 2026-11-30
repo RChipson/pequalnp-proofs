@@ -130,6 +130,29 @@ def circuit_at(n, s, T, secs=None):
     assert out in wire
     return gates, wire[out]
 
+def is_mono(n, T):
+    return not any((T >> x) & 1 and not (T >> (x | (1 << j))) & 1 for x in range(1 << n) for j in range(n))
+
+def mono_at(n, k, T, secs):
+    """A circuit of exactly k AND and OR gates for the monotone table T: (gates, output wire) in the form of
+    circuit_at, None (there is none) or 'timeout'.  A monotone circuit is right everywhere once it is right on the
+    least true points and the greatest false points, so only those rows go to the solver: much faster than the
+    search over all rows with NOT gates.  The result is replayed on every input."""
+    sys.path.insert(0, os.path.join(HERE, '..', 'encoder'))
+    import msynth
+    f = lambda x: T >> x & 1
+    mint = [x for x in range(1 << n) if f(x) and all(not f(x ^ (1 << j)) for j in range(n) if x >> j & 1)]
+    maxf = [x for x in range(1 << n) if not f(x) and all(f(x | (1 << j)) for j in range(n) if not x >> j & 1)]
+    rows = mint + maxf; R = len(rows)
+    incols = [sum(1 << r for r, x in enumerate(rows) if x >> i & 1) for i in range(n)]
+    target = sum(1 << r for r, x in enumerate(rows) if f(x))
+    res = msynth.search(n, incols, R, [target], k, 'andor', max(1, int(secs)), 0)
+    if res is None: return None
+    if not isinstance(res, tuple): return 'timeout'
+    gates = [(op, [a, b]) for op, a, b in res[0]]; outw = res[1][0]
+    if not all(run(gates, outw, n, x) == f(x) for x in range(1 << n)): return 'timeout'
+    return gates, outw
+
 def run(gates, outw, n, x):
     w = [(x >> i) & 1 for i in range(n)]
     for op, a in gates:
@@ -224,6 +247,144 @@ def base_block(n, s, T, tag, secs):
     body = body[:e].rstrip() + '\n'
     return body, g.stdout.strip().split('\n')[-1]
 
+SIX_TEMPLATE = 'L_meta_36404'
+def six_block(ns6, T6, c, seed=1, slice_len=6):
+    """A lower bound for a six-input function by the search of the merged L_meta_36404 (Ming-Chih Kao, pull request
+    46159, same repository, Apache-2.0): a search over 128 pairs (true point, false point), evaluated by Lean's
+    kernel, shows that every AND/OR/NOT circuit for the function has more than c - 1 two-input gates.  The text is
+    that proof's, in the namespace ns6, up to its theorem `bound`; only the 128 pairs and the depth are this
+    function's.  (generator/sixinput/gen6k.py makes the same text for the six-input "Table 2" rows.)"""
+    sys.path.insert(0, os.path.join(HERE, '..', 'sixinput'))
+    import gen6k
+    m = c + 1; n = m - 2; k = m - 3; e = m - 7
+    if e < 0: return None
+    ps, nnear = gen6k.pairs_for(T6, seed)
+    row = lambda j: sum((p >> j & 1) << i for i, (p, q) in enumerate(ps)) | sum((q >> j & 1) << (128 + i) for i, (p, q) in enumerate(ps))
+    rows = [row(j) for j in range(6)]
+    if len(set(rows)) < 6: return None
+    t = subprocess.run(['git', '-C', '/home/user/pequalnp-proofs', 'show', f'upstream/main:lean/PEqualNP/Outside/{SIX_TEMPLATE}.lean'],
+                       capture_output=True, text=True, check=True).stdout
+    a = t.index('def F (x : Fin 6 → Bool)'); head, tail = t[:a], t[a:]
+    tail = tail[:tail.index('def wg : List PEqualNP.CircuitLowerBounds.Gate := [')]
+    def rep(old, new, count):
+        nonlocal tail
+        assert tail.count(old) == count, (old, tail.count(old)); tail = tail.replace(old, new)
+    rep('searchN 0 7 ', f'searchN 0 {k} ', 2)
+    rep('8 < binaryCost gs', f'{n} < binaryCost gs', 2)
+    rep('run_of_build t 8 _', f'run_of_build t {n} _', 1)
+    rep("ht' hD 7 (inputs.map", f"ht' hD {k} (inputs.map", 1)
+    rep('ws.length ≤ 7 + 2', f'ws.length ≤ {k} + 2', 2)
+    rep('root 0 7 3 rowsN = false := root_split 0 7 3 rowsN root_goal pr', f'root 0 {k} {e} rowsN = false := root_split 0 {k} {e} rowsN root_goal pr', 1)
+    rep('have e : 7 + 2 - rowsN.length = 3 := by decide', f'have e : {k} + 2 - rowsN.length = {e} := by decide', 1)
+    w64 = lambda v: [(v >> sft) & (2 ** 64 - 1) for sft in (192, 128, 64, 0)]
+    blk = ''
+    for j, v in enumerate(rows): blk += f'def r{j} : W := (' + ' ++ '.join(f'0x{x:x}#64' for x in w64(v)) + ' : BitVec 256)\n'
+    blk += 'def rows : List W := [r0, r1, r2, r3, r4, r5]\n'
+    for j, v in enumerate(rows):
+        x = w64(v); blk += f'def n{j} : ℕ := (((0x{x[0]:x} * 2 ^ 64 + 0x{x[1]:x}) * 2 ^ 64 + 0x{x[2]:x}) * 2 ^ 64 + 0x{x[3]:x})\n'
+    i0 = tail.index('def r0 : W := '); i1 = tail.index('def rowsN : List ℕ := ')
+    tail = tail[:i0] + blk + tail[i1:]
+    so = 'set_option maxRecDepth 32000 in\nset_option maxHeartbeats 0 in\n'
+    cuts = list(range(0, 40 * slice_len, slice_len)); last = cuts[-1] + slice_len
+    ch = f'def kR : List (ℕ × List ℕ) := kidsRoot {e} rowsN\n\n'
+    ch += so + f'theorem qr_{last} : anyK (node 0 {k}) (List.drop {last} kR) = false := by\n  decide +kernel\n'
+    nxt = last
+    for cc in reversed(cuts):
+        ch += so + f'theorem cr_{cc} : anyK (node 0 {k}) (List.take {nxt - cc} (List.drop {cc} kR)) = false := by\n  decide +kernel\n'
+        ch += f'theorem qr_{cc} : anyK (node 0 {k}) (List.drop {cc} kR) = false :=\n  chainK (node 0 {k}) kR {cc} {nxt - cc} {nxt} rfl cr_{cc} qr_{nxt}\n'
+        nxt = cc
+    ch += f'theorem pr : anyK (node 0 {k}) kR = false := startK _ _ qr_0\n\n'
+    i0 = tail.index('def kR : List (ℕ × List ℕ) := kidsRoot 3 rowsN'); i1 = tail.index('theorem root_goal : ')
+    tail = tail[:i0] + ch + tail[i1:]
+    T_OLD = '4278124266 * 2 ^ 32 + 4277075656'
+    assert tail.count(T_OLD) == 2; tail = tail.replace(T_OLD, f'{T6 >> 32} * 2 ^ 32 + {T6 & 0xffffffff}')
+    assert head.startswith('import PEqualNP.Defs\n'); head = head[len('import PEqualNP.Defs\n'):].lstrip('\n')
+    text = (head + tail).replace('PEqualNP.Outside.' + SIX_TEMPLATE, ns6).rstrip() + f'\n\nend {ns6}\n'
+    return text
+
+def build_six(step, tmpl, n, T, L, secs, log=print):
+    """The stronger route for a monotone function whose size is one more than the chain proves: a circuit of L + 1
+    gates, a six-input restriction g (one input fixed) with no circuit of L - 1 gates in sight, the bound "at
+    least L gates" for g by the search of L_meta_36404, and essential_drop for the last step.  The file is compiled
+    here (the search inside Lean decides whether g really needs L gates); the first restriction that compiles is
+    kept.  Returns (text, facts) or None."""
+    if not is_mono(n, T): log('not monotone: only the chain applies'); return None
+    k = L + 1
+    if L < 6: return None
+    t0 = time.time()
+    w = mono_at(n, k, T, float(os.environ.get('GEN7V_SECS2', '60')))
+    if not isinstance(w, tuple): log(f'no circuit of {k} gates found either: not settled'); return None
+    gates, outw = w
+    if len(gates) != k: log('a circuit smaller than the chain bound?'); return None
+    assert all(run(gates, outw, n, x) == (T >> x) & 1 for x in range(1 << n))
+    cands = []
+    for i in range(n):
+        if essential_pair(n, T, i) is None: continue
+        for b in (0, 1):
+            T2 = restrict(n, T, i, b)
+            if T2 == 0 or T2 == (1 << (1 << (n - 1))) - 1: continue
+            r = mono_at(n - 1, L - 1, T2, 12)
+            if isinstance(r, tuple): continue                    # g has a circuit of L - 1 gates: its bound is too low
+            cands.append((0 if r is None else 1, i, b, T2))
+    cands.sort()
+    if not cands: log(f'every restriction has a circuit of {L - 1} gates: not settled'); return None
+    name = f'V_{step[2:].replace("-", "_")}__k{k}'; ns = f'PEqualNP.Outside.{name}'; ns6 = ns + '.Six'
+    G = {'and': 'GateOp.and', 'or': 'GateOp.or', 'not': 'GateOp.not'}
+    wit = ', '.join(f'Gate.mk {G[op]} [{", ".join(map(str, a))}]' for op, a in gates)
+    work = f'{S}/val/work'; os.makedirs(work, exist_ok=True)
+    for tries, (_, i, b, T2) in enumerate(cands[:int(os.environ.get('GEN7V_TRIES', '3'))]):
+        blk = six_block(ns6, T2, L)
+        if blk is None: continue
+        x0, x1 = essential_pair(n, T, i); y0, y1 = two_values(n - 1, T2)
+        out = ['import PEqualNP.Defs', '',
+               f'-- Two merged proofs of this repository (Apache-2.0) are put together here; only the data of this function was',
+               f'-- computed anew.  (1) {TEMPLATE_FILE} (Hemmurs, pull request 78209): fixing one input that the function really',
+               '-- reads removes at least one gate (essential_drop), and the circuit of the claimed size is checked on every input.',
+               f'-- (2) {SIX_TEMPLATE} (Ming-Chih Kao, pull request 46159), in the namespace Six: a search over 128 pairs (true',
+               '-- point, false point), evaluated by the kernel, shows that every AND/OR/NOT circuit for the six-input function',
+               f'-- left after fixing input {i} has at least {L} two-input gates.', '',
+               blk,
+               f'namespace {ns}',
+               'open PEqualNP.CircuitLowerBounds PEqualNP.MetaComplexity', '',
+               f'def fn0 (x : Fin {n} → Bool) : Bool := ({T} : ℕ).testBit (tableIndex x)',
+               f'def fn1 (x : Fin {n - 1} → Bool) : Bool := Nat.testBit ({T2 >> 32} * 2 ^ 32 + {T2 & 0xffffffff}) (tableIndex x)', '',
+               template(),
+               f'theorem bridge1 : ∀ x : Fin {n - 1} → Bool, fn1 x = Six.F x := by', '  intro x; rfl', '',
+               f'theorem lower_1 : ∀ t : ℕ, HasCircuitSize {n - 1} fn1 t → {L} ≤ t := by',
+               '  rintro t ⟨C, hfan, hsize, heval⟩',
+               '  have hleg : ∀ g ∈ C.gates, Six.legal g := by',
+               '    intro g hg',
+               '    obtain ⟨hop, hlen⟩ := hfan g hg',
+               '    simp only [Set.mem_insert_iff, Set.mem_singleton_iff] at hop',
+               '    exact ⟨hop, hlen⟩',
+               '  have hb := Six.bound C.gates C.output hleg (fun x => (heval x).trans (bridge1 x))',
+               '  have hle : Six.binaryCost C.gates ≤ C.gates.length := List.length_filter_le _ _',
+               '  have hsz : C.size = C.gates.length := rfl',
+               '  omega', '',
+               f'theorem lower_0 : ∀ t : ℕ, HasCircuitSize {n} fn0 t → {k} ≤ t :=',
+               f'  essential_drop ⟨{i}, by decide⟩ {"true" if b else "false"} fn0 fn1',
+               '    (by decide)',
+               f'    (rowVec {n} {x0}) (rowVec {n} {x1}) (by decide) (by decide)',
+               f'    (rowVec {n - 1} {y0}) (rowVec {n - 1} {y1}) (by decide)',
+               f'    {L} lower_1', '',
+               f'def wit : PEqualNP.CircuitLowerBounds.Circuit := PEqualNP.CircuitLowerBounds.Circuit.mk [{wit}] {outw}', '',
+               'set_option maxRecDepth 1000000 in',
+               f'theorem upper : HasCircuitSize {n} fn0 {k} :=', '  ⟨wit, by simp [wit, FanInTwo], by decide, by decide +kernel⟩', '',
+               f'end {ns}', '',
+               f'theorem {ns} : ' + str(k).join(tmpl.split('@@VALUE@@')) + ' :=',
+               f'  ⟨{ns}.upper, {ns}.lower_0⟩', '']
+        text = '\n'.join(out)
+        path = f'{work}/{name}.lean'; open(path, 'w').write(text)
+        env = dict(os.environ, PATH=os.path.expanduser('~/.elan/bin') + ':' + os.environ['PATH'])
+        # (GEN7V_LOCK: the loops' lock file, so that at most two compiles run side by side on this machine)
+        lock = ['flock', os.environ['GEN7V_LOCK']] if os.environ.get('GEN7V_LOCK') else []
+        c = subprocess.run(lock + ['python3', '/home/user/pequalnp-proofs/generator/onenot8k/compile_capped.py', path, '12.5', '600'], capture_output=True, text=True, env=env)
+        last = (c.stdout.strip().split('\n') or [''])[-1]
+        log(f'restriction {i}={b}: {last}')
+        if c.returncode == 0:
+            return text, dict(k=k, drops=1, base=(6, L), info='six-input search', compiled=last, secs=round(time.time() - t0))
+    log('no restriction gave a file that compiles: not settled'); return None
+
 def build(step, tmpl, secs=300, log=print):
     m = PAT.search(tmpl)
     if not m or tmpl.count('@@VALUE@@') != 2: log('not a row of this family'); return None
@@ -235,10 +396,14 @@ def build(step, tmpl, secs=300, log=print):
     log(f'chain bound {bound} ({round(time.time() - t0)} s)')
     # the circuit: the bound itself must be reached
     # (a circuit of 7 or 8 gates, when there is one, is found within ten seconds; one of 9 gates took a minute)
-    lim = float(os.environ.get('GEN7V_SECS', '20')) * (1 if bound <= 8 else 4.5)
-    gates = circuit_at(n, bound, T, lim) if bound >= 1 else None
-    if gates == 'timeout': log(f'no circuit of {bound} gates found in {int(lim)} seconds: not settled'); return None
-    if not gates: log(f'no circuit of {bound} gates: the chain bound is not the size; not settled'); return None
+    lim = float(os.environ.get('GEN7V_SECS', '20')) * (1 if bound <= 8 or is_mono(n, T) else 4.5)
+    gates = (mono_at(n, bound, T, lim) if is_mono(n, T) and bound >= 2 else circuit_at(n, bound, T, lim)) if bound >= 1 else None
+    if not isinstance(gates, tuple):
+        # the chain's bound is not the size (or no circuit of that size was found in the time): the stronger route
+        if os.environ.get('GEN7V_SIX', '1') == '1':
+            r6 = build_six(step, tmpl, n, T, bound, secs, log)
+            if r6: return r6
+        log(f'no circuit of {bound} gates' + (f' found in {int(lim)} seconds' if gates == 'timeout' else ': the chain bound is not the size') + '; not settled'); return None
     gates, outw = gates
     if len(gates) != bound: log('a smaller circuit than the bound?'); return None
     assert all(run(gates, outw, n, x) == (T >> x) & 1 for x in range(1 << n))

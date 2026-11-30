@@ -27,6 +27,7 @@ OUT = f'{S}/val/out'
 ENV = dict(os.environ, PATH=os.path.expanduser('~/.elan/bin') + ':' + os.environ['PATH'])
 LOGF = f'/tmp/loop_value_{COPY}.log'
 os.chdir(ROOT); os.makedirs(OUT, exist_ok=True)
+os.environ['GEN7V_LOCK'] = f'/tmp/lean_six_{COPY % 2}.lock'
 open(LOGF, 'w').close()
 def log(*a):
     with open(LOGF, 'a') as f: f.write(time.strftime('%H:%M:%S ', time.gmtime()) + ' '.join(str(x) for x in a) + '\n')
@@ -185,9 +186,12 @@ while time.time() < end and not os.path.exists('/tmp/vloop_stop') and sent < LIM
     text, facts = r; k = facts['k']
     out = f'{OUT}/V_{step[2:].replace("-", "_")}__k{k}.lean'
     open(out, 'w').write(text)
-    c = subprocess.run(f'flock /tmp/lean_six_{COPY % 2}.lock python3 generator/onenot8k/compile_capped.py {out} 12.5 300', shell=True, capture_output=True, text=True, env=ENV)
-    last = (c.stdout.strip().split('\n') or [''])[-1]
-    if c.returncode != 0: back('no compile'); log('does not compile here', step, '| k', k, '|', last[-120:]); continue
+    if facts.get('compiled'):
+        last = facts['compiled']        # (the stronger route compiles its file itself: the compile decides which restriction works)
+    else:
+        c = subprocess.run(f'flock /tmp/lean_six_{COPY % 2}.lock python3 generator/onenot8k/compile_capped.py {out} 12.5 300', shell=True, capture_output=True, text=True, env=ENV)
+        last = (c.stdout.strip().split('\n') or [''])[-1]
+        if c.returncode != 0: back('no compile'); log('does not compile here', step, '| k', k, '|', last[-120:]); continue
     r2 = offer(step, tmpl, out, k, facts, last, leased)
     if r2 == 'sent': sent += 1
     elif r2 != 'drop': pending.append((time.time() + r2, step, tmpl, out, k, facts, last))
