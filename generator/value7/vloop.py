@@ -51,7 +51,8 @@ def claim(rs):
         rs = [g for g in rs if g['id'] not in done]
         if not rs: return None
         # rows the list shows as offerable (or too new to carry the flag) before the others; then the smaller bounds
-        key = lambda g: (g.get('offerable_now') is False, g['value_max'])
+        # ... and among those the newest posting first (older rows are mostly taken by the time we come to them)
+        key = lambda g: (g.get('offerable_now') is False, g['value_max'] > 12, -int((g.get('posted_at') or '0')[:16].replace('-', '').replace('T', '').replace(':', '') or 0), g['value_max'])
         lo = min(key(g) for g in rs)
         g = random.choice([g for g in rs if key(g) == lo])
         f.write(g['id'] + '\n'); f.flush(); return g
@@ -138,17 +139,31 @@ while time.time() < end and not os.path.exists('/tmp/vloop_stop') and sent < LIM
         dry = True; time.sleep(30); continue
     dry = False
     step = g['id']; tmpl = (g.get('template') or '').strip()
-    if pr_seen(step) not in ('0', ''): log('left alone', step, '| a pull request for it is already waiting'); continue
+    def _until0(f):
+        try: return float(open(f).read())
+        except Exception: return 0
+    takefirst = time.time() >= max(_until0('/tmp/desk_proof_only_until'), _until0('/tmp/desk_paused_until'))
+    # (when the unit is taken first, the desk's answer says whether it is free and whether a pull request waits, and
+    # the send script asks GitHub once more before anything goes out: the search here, 25 a minute for all loops
+    # together, is kept for the proof-first order)
+    if not takefirst and pr_seen(step) not in ('0', ''): log('left alone', step, '| a pull request for it is already waiting'); continue
+    if takefirst: time.sleep(0.6)
     # the unit is taken first (it is then ours alone while the proof is made); when the desk hands new units only
     # against a finished proof, the proof is made first and offered with it
     def _until(f):
         try: return float(open(f).read())
         except Exception: return 0
     leased = False
-    if time.time() >= max(_until('/tmp/desk_proof_only_until'), _until('/tmp/desk_paused_until')):
+    if takefirst:
         t = take(step)
         if t == 'no': continue
         leased = (t == 'leased')
+        if leased:
+            lg0 = json.load(open(f'.pnp/{step}.json'))['gap']
+            if str(lg0.get('pr_open', '0')) not in ('0', 'None'):
+                subprocess.run(['python3', 'generator/desk.py', 'release', step, 'other'], capture_output=True, text=True)
+                log('left alone (handed back)', step, '| a pull request for it is already waiting (the desk)'); continue
+        elif pr_seen(step) not in ('0', ''): log('left alone', step, '| a pull request for it is already waiting'); continue
     def back(why):
         if leased: subprocess.run(['python3', 'generator/desk.py', 'release', step, 'other'], capture_output=True, text=True)
     msgs = []
