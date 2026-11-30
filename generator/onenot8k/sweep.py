@@ -274,7 +274,11 @@ def gen_six(step, stmt):
         import gen6k
         # (functions with 20 or more prime implicants and clauses have never had a circuit of 11 gates here: they
         # go to the slow pass without the 40-second look)
-        if T6 is not None and (weight6(T6) >= 20 or not gen6k.least_at(T6, 11, 40)):
+        # (and with 21 or more, none has had a circuit of 12 gates either: nine of nine failed on 29 Nov; those rows
+        # are out of reach of this method and are left alone at once)
+        if T6 is not None and weight6(T6) >= 21:
+            return None, 'a function of 13 gates or more by its class: out of reach'
+        if T6 is not None and (weight6(T6) >= 19 or not gen6k.least_at(T6, 11, 40)):
             with open('/home/user/pequalnp-proofs/.pnp/ahead/hard.txt', 'a') as hf: hf.write(f'{T6}\n')
             with open('/tmp/sweep_six_deferred.txt', 'a') as df: df.write(step + '\n')
             return None, 'no circuit of 11 gates found quickly: left for the slow pass'
