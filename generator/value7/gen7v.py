@@ -234,8 +234,9 @@ def build(step, tmpl, secs=300, log=print):
     bound, cost, _ = best(n, T)
     log(f'chain bound {bound} ({round(time.time() - t0)} s)')
     # the circuit: the bound itself must be reached
-    gates = circuit_at(n, bound, T, 40) if bound >= 1 else None
-    if gates == 'timeout': log(f'no circuit of {bound} gates found in 40 seconds: not settled'); return None
+    lim = float(os.environ.get('GEN7V_SECS', '20'))     # (a circuit of the chain's bound, when there is one, is found within ten seconds)
+    gates = circuit_at(n, bound, T, lim) if bound >= 1 else None
+    if gates == 'timeout': log(f'no circuit of {bound} gates found in {int(lim)} seconds: not settled'); return None
     if not gates: log(f'no circuit of {bound} gates: the chain bound is not the size; not settled'); return None
     gates, outw = gates
     if len(gates) != bound: log('a smaller circuit than the bound?'); return None
