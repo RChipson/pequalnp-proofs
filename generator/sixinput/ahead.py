@@ -71,6 +71,15 @@ def posted():
         _posted[0] = time.time()
     return _posted[1]
 
+_wt = {}
+def weight(T):
+    # prime implicants plus prime clauses of the function with table T
+    if T not in _wt:
+        tp = [x for x in range(64) if T >> x & 1]; fp = [x for x in range(64) if not T >> x & 1]
+        _wt[T] = (sum(1 for x in tp if not any(y != x and y & x == y for y in tp))
+                  + sum(1 for x in fp if not any(y != x and y & x == x for y in fp)))
+    return _wt[T]
+
 def listed_free():
     """The tables of the six-input rows on the public list that have no pull request yet."""
     try: gaps = json.load(open(LIST))['gaps']
@@ -93,6 +102,10 @@ def claim(hard=False):
         if hard:
             # the newest entries first, and only rows still on the list with no pull request
             free = listed_free(); q = list(reversed(q))
+            # the cheaper classes first (12-gate circuits were found for 13 of 14 functions with 16 prime
+            # implicants and clauses, for 3 of 12 with 19, for 1 of 21 with 20)
+            q = sorted((t for t in q if t not in done and int(t) in free), key=lambda t: weight(int(t)))
+            q = [t for t in q if weight(int(t)) <= 19]
         for t in q:
             if t not in done:
                 if hard and int(t) not in free and len(free) > 0: continue        # (not marked: it may come back)

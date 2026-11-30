@@ -276,7 +276,7 @@ def gen_six(step, stmt):
         # go to the slow pass without the 40-second look)
         # (and with 21 or more, none has had a circuit of 12 gates either: nine of nine failed on 29 Nov; those rows
         # are out of reach of this method and are left alone at once)
-        if T6 is not None and weight6(T6) >= 21:
+        if T6 is not None and weight6(T6) >= 20:      # (class 20: one of 21 had a 12-gate circuit; class 21: none of 14)
             return None, 'a function of 13 gates or more by its class: out of reach'
         if T6 is not None and (weight6(T6) >= 19 or not gen6k.least_at(T6, 11, 40)):
             with open('/home/user/pequalnp-proofs/.pnp/ahead/hard.txt', 'a') as hf: hf.write(f'{T6}\n')
