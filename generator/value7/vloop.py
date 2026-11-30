@@ -85,8 +85,15 @@ def take(step):
     if m and m.group(1) == step: return 'leased'
     if m: subprocess.run(['python3', 'generator/desk.py', 'release', m.group(1), 'other'], capture_output=True, text=True)
     if 'have=proof' in q.stdout or 'PAUSED' in q.stdout: return 'proof'
+    if 'not open' in q.stdout: return 'notopen'       # posted minutes ago: the desk has not opened it yet
     log('not leased', step, '|', ' '.join(q.stdout.split())[-150:])
     return 'no'
+
+def untry(step):
+    # a row the desk has not opened yet is not counted as tried: it is asked for again later
+    with open(TRIED, 'a+') as f:
+        fcntl.flock(f, fcntl.LOCK_EX); f.seek(0); ids = [x for x in f.read().split() if x != step]
+        f.seek(0); f.truncate(); f.write('\n'.join(ids) + ('\n' if ids else ''))
 
 def offer(step, tmpl, out, k, facts, last, leased=False):
     """The proof is in hand: the unit is asked for (unless it is leased already), the value recorded, the file sent.
@@ -123,7 +130,7 @@ def offer(step, tmpl, out, k, facts, last, leased=False):
 
 end = time.time() + 60 * MIN
 log('value loop copy', COPY, 'for', MIN, 'minutes; rows with a bound of at most', MAXV)
-dry = False; sent = 0; pending = []; LIMIT = int(os.environ.get('VLOOP_N', '100000'))     # VLOOP_N: stop after this many sends (a first trial)
+dry = False; sent = 0; pending = []; notopen_until = 0; notopen_log = 0; LIMIT = int(os.environ.get('VLOOP_N', '100000'))     # VLOOP_N: stop after this many sends (a first trial)
 while time.time() < end and not os.path.exists('/tmp/vloop_stop') and sent < LIMIT:
     # proofs the desk asked to bring back later (another agent held the unit)
     due = [x for x in pending if x[0] <= time.time()]
@@ -133,7 +140,8 @@ while time.time() < end and not os.path.exists('/tmp/vloop_stop') and sent < LIM
         r2 = offer(*x[1:])
         if r2 == 'sent': sent += 1
         elif r2 != 'drop' and x[0] > time.time() - 1800: pending.append((time.time() + r2,) + x[1:])
-    g = claim(rows())
+    # (rows too new to carry a flag are left out for 40 seconds after the desk said one of them is not open)
+    g = claim([x for x in rows() if time.time() > notopen_until or x.get('offerable_now') is not None])
     if not g:
         if not dry: log('no free value row left that we have not tried; looking again every 30 seconds')
         dry = True; time.sleep(30); continue
@@ -156,6 +164,10 @@ while time.time() < end and not os.path.exists('/tmp/vloop_stop') and sent < LIM
     leased = False
     if takefirst:
         t = take(step)
+        if t == 'notopen':
+            untry(step)
+            if time.time() > notopen_log: log('the newest rows are not open at the desk yet (', step, '); waiting')
+            notopen_until = time.time() + 40; notopen_log = time.time() + 600; continue
         if t == 'no': continue
         leased = (t == 'leased')
         if leased:
