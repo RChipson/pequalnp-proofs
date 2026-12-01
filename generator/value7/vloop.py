@@ -94,6 +94,7 @@ def take(step):
     if m and m.group(1) == step: return 'leased'
     if m: subprocess.run(['python3', 'generator/desk.py', 'release', m.group(1), 'other'], capture_output=True, text=True)
     if 'have=proof' in q.stdout or 'PAUSED' in q.stdout: return 'proof'
+    if 'five units are held' in q.stdout: return 'later'      # (our own limit: asked again in five minutes)
     if 'not open' in q.stdout: return 'notopen'       # posted minutes ago: the desk has not opened it yet
     # another team's lease ran out, or they passed: the row rests for a while and is then free again.  Those are the
     # rows other teams could not do; they are asked for again in five minutes.
@@ -165,6 +166,10 @@ while time.time() < end and not os.path.exists('/tmp/vloop_stop') and sent < LIM
         try: return float(open(f).read())
         except Exception: return 0
     takefirst = time.time() >= max(_until0('/tmp/desk_proof_only_until'), _until0('/tmp/desk_paused_until'))
+    # The side-five value units are hard units: join.txt asks to give a hard unit at least twenty minutes before it
+    # is handed back, so a unit taken first and not settled would fill one of the five places for that long.  For
+    # this family the proof is made first and the unit is asked for with it (next --proof-of).
+    if FAM5: takefirst = False
     # (when the unit is taken first, the desk's answer says whether it is free and whether a pull request waits, and
     # the send script asks GitHub once more before anything goes out: the search here, 25 a minute for all loops
     # together, is kept for the proof-first order)

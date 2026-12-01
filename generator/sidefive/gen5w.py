@@ -23,6 +23,7 @@ Prints `VALUE V` and writes the file (exit 0); exit 1: no circuit found; exit 3:
 import os, re, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 import gen5c
+TOP = int(os.environ.get('GEN5W_TOP', '9'))
 TEMPLATE = 'V_meta_123633__k9'; T_OLD = '9673793'; C_OLD = 8; V_OLD = 9
 G = 'PEqualNP.CircuitLowerBounds.GateOp.'
 
@@ -59,7 +60,9 @@ def circuit(T, vmax, secs=60, log=print):
     best = None
     keep = os.environ.get('CADICAL_ARGS'); os.environ['CADICAL_ARGS'] = '--sat'
     try:
-        for k in range(vmax, 1, -1):
+        # (a value of 10 does not compile here: the search with cap 9 went past 12 GB in five minutes.  So the
+        # search for a circuit starts at 9 gates; a table with no circuit of 9 gates in the time is left alone.)
+        for k in range(min(vmax, TOP), 1, -1):
             q = gen5c.notsearch(5, T, k, secs * 2.5 if best is None else secs * 1.5)
             if isinstance(q, tuple): best = q; continue
             break
@@ -126,7 +129,7 @@ def build(step, tmpl, vmax, secs=60, log=print):
     T = parse(tmpl)
     if T is None: return 3, 'not a row of this family'
     q = circuit(T, vmax, secs, log)
-    if q is None: return 1, f'no circuit of {vmax} gates found in the time'
+    if q is None: return 1, f'no circuit of {min(vmax, TOP)} gates found in the time'
     r = render(step, tmpl, T, q[0], q[1])
     if r is None: return 1, 'a constant table, or two inputs alike on the cells'
     return 0, r
