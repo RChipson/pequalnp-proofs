@@ -184,6 +184,10 @@ def claim(rows):
                 fr = lambda g: (not g.get('offerable_now'), bool(g.get('held_now')))
                 best = min(fr(g) for g in rows); rows = [g for g in rows if fr(g) == best]
                 day = max(str(g.get('posted_at') or '')[:13] for g in rows); rows = [g for g in rows if str(g.get('posted_at') or '')[:13] == day]
+            if not K15:
+                # the newest posting first (rows an hour old mostly have another team's pull request by now, which
+                # the desk's list shows late: on 1 Dec ten proofs in a row were built for such rows and not sent)
+                day = max(str(g.get('posted_at') or '')[:13] for g in rows); rows = [g for g in rows if str(g.get('posted_at') or '')[:13] == day]
             least = min(ne(g) for g in rows)
             g = random.choice([g for g in rows if ne(g) == least])
         f.write(g['id'] + '\n'); f.flush()
@@ -603,7 +607,9 @@ while time.time() < T_END:
     pr = None if SIX else subprocess.run(['python3', 'generator/onenot8k/gen8k.py', '--probe', pf, '8'], capture_output=True, text=True)
     if pr is not None and pr.returncode != 0:
         open('/tmp/sweep_heavy.txt', 'a').write(want + '\n'); log('left alone', want, '| no 14-gate circuit found in the quick look'); continue
-    time.sleep(3 + COPY)          # one request every few seconds at most, over all copies
+    # GitHub is asked before the row is taken: the desk's own list of pull requests runs minutes behind
+    if not SIX and pr_seen(want) not in ('0', ''): log('left alone', want, '| a pull request for it is already waiting'); continue
+    time.sleep(1 + COPY % 4)          # one request every few seconds at most, over all copies
     r = subprocess.run(['python3', 'generator/desk.py', 'next', '--another', '--unit', want], capture_output=True, text=True)
     if r.returncode == 120: log('STOPPED by the project:', r.stdout.strip()[:200]); break
     m = re.search(r'^STEP\s+(L-[a-z]+-\d+)', r.stdout, re.M)
