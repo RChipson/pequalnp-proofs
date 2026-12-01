@@ -484,7 +484,9 @@ def probe(stmt, secs=12.0, top=14):
 
 if __name__ == '__main__':
     if sys.argv[1] == '--probe':
-        k = probe(open(sys.argv[2]).read().strip(), float(sys.argv[3]) if len(sys.argv) > 3 else 12.0)
+        # (GEN8K_PROBE_TOP: the size looked for.  12 while the loops share the machine: graphs of 13 gates and more
+        # are handed back there, so they are better not taken at all; 14 for a sweep that runs alone.)
+        k = probe(open(sys.argv[2]).read().strip(), float(sys.argv[3]) if len(sys.argv) > 3 else 12.0, int(os.environ.get('GEN8K_PROBE_TOP', '12')))
         print('PROBE', k); sys.exit(0 if k else 4)
     step, sf, out = sys.argv[1:4]; secs = float(sys.argv[4]) if len(sys.argv) > 4 else 20.0
     r = build(step, open(sf).read().strip(), secs)
