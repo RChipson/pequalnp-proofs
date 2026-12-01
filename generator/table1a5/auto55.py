@@ -191,7 +191,7 @@ def value7_file(step, tmpl):
     # refuted function); it settles about three in four rows with a small bound
     d = f'{S}/val/out'; os.makedirs(d, exist_ok=True)
     tf = f'{d}/tmpl_{step}.txt'; open(tf, 'w').write(tmpl); tmp = f'{d}/tmp_{step}.lean'
-    try: r = subprocess.run(['python3', 'generator/value7/gen7v.py', step, tf, tmp], capture_output=True, text=True, timeout=300)
+    try: r = subprocess.run(['python3', 'generator/value7/gen7v.py', step, tf, tmp], capture_output=True, text=True, timeout=700)
     except subprocess.TimeoutExpired: return None, None, 'the search did not end in time'
     m = re.search(r'^VALUE (\d+)$', r.stdout, re.M)
     if r.returncode != 0 or not m: return None, None, r.stdout.strip()[-100:].replace('\n', ' ')

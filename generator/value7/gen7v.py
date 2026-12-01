@@ -21,6 +21,8 @@ the merged V_meta_104664__k10 (huangx19, pull request 105781, same repository, A
 L_meta_36404 (Ming-Chih Kao, pull request 46159) at seven inputs: over 128 pairs (true point, false point) Lean's
 kernel shows that m - 1 two-input gates do not suffice, and an AND/OR circuit of m gates is the witness.  It settles
 sizes 7 to 10 (a file of size 10 compiles here in 35 seconds and 4.4 GB; size 11 does not fit in the memory).
+From 10 gates on the bound is instead the table engine of the merged V_meta_105762__k11 (jascal, pull request
+105956; the seven-input form of L_meta_39269, Ming-Chih Kao), build_table: sizes up to 12 (130 seconds, 7.5 GB).
 
   python3 gen7v.py <step id> <template file> <out.lean> [seconds]
 Prints `VALUE k` and writes the file (exit 0); exit 1: not settled; exit 2: not such a row."""
@@ -545,6 +547,18 @@ def build_native(step, tmpl, n, T, log=print, kind='value', lo=7, hi=10):
     seed = 1; looked = False
     for attempt in range(3):
         gates, outw = w; m = len(gates)
+        if m >= int(os.environ.get('GEN7V_TABLE_FROM', '10')):
+            # 10 gates and more: the table engine.  Measured here on merged rows: its file compiles in 23 seconds at
+            # 8 to 10 gates, 35 at 11, 130 at 12 (7.5 GB); the pair search takes 10 seconds at 8 gates, 13 at 9,
+            # 35 to 115 at 10, and does not fit in the memory at 11.
+            r = build_table(step, tmpl, n, T, w, log, kind)
+            if r: return r
+            if m > 10:
+                if not looked and m - 1 >= lo:
+                    looked = True
+                    r = sat(m - 1, 60)
+                    if isinstance(r, tuple): w = descend(r, m - 2, low); continue
+                break
         assert all(run(gates, outw, n, x) == (T >> x) & 1 for x in range(1 << n))
         name, ns, fn0, tail = ends(kind, step, n, T, m, gates, outw, tmpl); ns7 = ns + '.Seven'
         blk = seven_block(ns7, T, m, seed, int(os.environ.get('GEN7V_SLICE', '6')), int(os.environ.get('GEN7V_SLICES', '64')))
@@ -589,7 +603,141 @@ def build_native(step, tmpl, n, T, log=print, kind='value', lo=7, hi=10):
             if isinstance(r, tuple): w = descend(r, m - 2, low); continue
         if seed == 1: seed = 2; continue                          # or the sample of pairs was too weak: another one
         break
+    if len(w[0]) < int(os.environ.get('GEN7V_TABLE_FROM', '10')):
+        r = build_table(step, tmpl, n, T, w, log, kind)          # a last try by the other engine
+        if r: return r
     log('the native file does not compile: not settled this way'); return None
+
+TAB_TEMPLATE = 'V_meta_105762__k11'
+def tab_block(nst, T, m):
+    """A lower bound for an increasing seven-input function by the table engine of the merged V_meta_105762__k11
+    (jascal, pull request 105956, same repository, Apache-2.0), the seven-input form of L_meta_39269 (Ming-Chih Kao;
+    its header names the search engine of L_meta_1673 by Trey Kind and the root of L-meta-15028 by edmoreno): every
+    AND/OR/NOT circuit of fan-in two for the function has at least m gates (theorem lowerV).  The text is that
+    proof's, in the namespace nst, up to its section `sevenin`; only the data of the function is computed here:
+
+      rows    the 128 inputs; then every pair (x true, x with one input switched off false), grouped by x, a blank
+              row after each group; then the same pairs grouped by the false point
+      masks   for each input, the rows that go when it is fixed to false, and when it is fixed to true
+      root    the bound m in place of the template's 11 (m slices of twelve checks each)
+    Returns the text, or None when the method does not apply."""
+    n = 7; f = lambda x: T >> x & 1; V = list(range(n))
+    tr = [x for x in range(128) if f(x)]
+    mint = [x for x in tr if all(not f(x ^ (1 << j)) for j in V if x >> j & 1)]
+    if any(bin(x).count('1') < 2 for x in mint): return None        # (a least true point with one input: f_bit's shape)
+    pairs = set((x, x ^ (1 << v)) for x in tr for v in V if x >> v & 1 and not f(x ^ (1 << v)))
+    xs = sorted(set(x for x, _ in pairs)); ys = sorted(set(y for _, y in pairs))
+    rows = [(x, 0, 'f') for x in range(128)]; segsX = []; segsY = []
+    for x in xs:
+        st = len(rows) - 1 if not segsX else segsX[-1][1]
+        for y in ys:
+            if (x, y) in pairs: rows.append((x, y, 'p'))
+        rows.append((0, 0, 'h')); segsX.append((st, len(rows) - 1))
+    for y in ys:
+        st = segsX[-1][1] if not segsY else segsY[-1][1]
+        for x in xs:
+            if (x, y) in pairs: rows.append((x, y, 'p'))
+        rows.append((0, 0, 'h')); segsY.append((st, len(rows) - 1))
+    NN = len(rows)
+    AA = sum(1 << i for i, r in enumerate(rows) if r[2] == 'p')
+    HX = sum(1 << e for _, e in segsX); HY = sum(1 << e for _, e in segsY)
+    raw = [sum(((r[0] >> v & 1) << i) | ((r[1] >> v & 1) << (NN + i)) for i, r in enumerate(rows)) for v in V]
+    TG = sum(1 << i for i, r in enumerate(rows) if (r[2] == 'p') or (r[2] == 'f' and f(r[0])))
+    cut = [sum(1 << i for i, r in enumerate(rows) if (r[2] == 'f' and r[0] >> v & 1) or (r[2] == 'p' and (r[0] >> v & 1 or r[1] >> v & 1))) for v in V]
+    cut += [sum(1 << i for i, r in enumerate(rows) if r[2] == 'f' or (r[2] == 'p' and not r[1] >> v & 1)) for v in V]
+    t = subprocess.run(['git', '-C', '/home/user/pequalnp-proofs', 'show', f'upstream/main:lean/PEqualNP/Outside/{TAB_TEMPLATE}.lean'],
+                       capture_output=True, text=True, check=True).stdout
+    def sub_line(prefix, new, count=1):
+        nonlocal t
+        lines = t.split('\n'); c = 0
+        for i, l in enumerate(lines):
+            if l.startswith(prefix): lines[i] = new; c += 1
+        assert c == count, (prefix, c)
+        t = '\n'.join(lines)
+    vals = [AA, HX, HY] + raw + [TG] + cut
+    for k, v in enumerate(vals): sub_line(f'def bigNat_{k} : Nat := ', f'def bigNat_{k} : Nat := {hex(v)}')
+    sub_line('def NN : Nat := ', f'def NN : Nat := {NN}')
+    fmt = lambda L: '[' + ', '.join(f'({a}, {b})' for a, b in L) + ']'
+    sub_line('def segsX : List (ℕ × ℕ) := ', 'def segsX : List (ℕ × ℕ) := ' + fmt(segsX))
+    sub_line('def segsY : List (ℕ × ℕ) := ', 'def segsY : List (ℕ × ℕ) := ' + fmt(segsY))
+    # the root block: the template's, for the bound m
+    so = 'set_option maxRecDepth 100000 in\nset_option maxHeartbeats 0 in\n'
+    i0 = t.index(so + 'theorem root_0_0 : '); i1 = t.index('open PEqualNP.CircuitLowerBounds PEqualNP.MetaComplexity\nsection circuit')
+    old = t[i0:i1]
+    masks = re.findall(r'theorem root_0_\d+ : chk \[\] rt 0 10 0 (0x[0-9a-f]+) ([01]) = false := by decide \+kernel', old)
+    assert len(masks) == 12 and old.count('theorem root_') == 132, (len(masks), old.count('theorem root_'))
+    assert 'lemma iroot : Imp [] 0 11 := imp_ts (Or.inl rfl) root_p (by norm_num) ir (fun t ht => by\n  interval_cases t\n' in old
+    blk = ''
+    for q in range(m):
+        for j, (mk, fl) in enumerate(masks):
+            blk += so + f'theorem root_{q}_{j} : chk [] rt 0 {m - 1} {q} {mk} {fl} = false := by decide +kernel\n'
+    blk += f'lemma iroot : Imp [] 0 {m} := imp_ts (Or.inl rfl) root_p (by norm_num) ir (fun t ht => by\n  interval_cases t\n'
+    ml = '[' + ', '.join(f'({mk}, {fl})' for mk, fl in masks) + ']'
+    for q in range(m):
+        blk += f'  · refine ⟨{ml}, by decide +kernel, fun p hp => ?_⟩\n'
+        blk += '    simp only [List.mem_cons, List.mem_nil_iff, or_false] at hp\n'
+        blk += '    rcases hp with ' + ' | '.join(['rfl'] * len(masks)) + '\n'
+        blk += ''.join(f'    · exact root_{q}_{j}\n' for j in range(len(masks)))
+    blk = blk.rstrip('\n') + ')\n'
+    assert old.rstrip().endswith('exact root_10_11)'), old.rstrip()[-40:]
+    t = t[:i0] + blk + t[i1:]
+    # the function as an OR of its least true points, and the same over the rows
+    fx = ' || '.join('(' + ' && '.join(f'x {v}' for v in V if x >> v & 1) + ')' for x in mint)
+    ef = ' ||| '.join('(' + ' &&& '.join(f'rawP.getD {v} 0' for v in V if x >> v & 1) + ')' for x in mint)
+    sub_line('def f (x : Fin 7 → Bool) : Bool := ', f'def f (x : Fin 7 → Bool) : Bool := {fx}')
+    sub_line('def EF : ℕ := ', f'def EF : ℕ := {ef}')
+    T_OLD = '340282366920917829876233478198903439360'
+    # the block ends after lowerV: the circuit of the claimed size and the statement are the caller's
+    i0 = t.index('def witness : Circuit :=\n'); i1 = t.index('theorem target_eq : ')
+    t = t[:i0] + t[i1:]
+    i0 = t.index('theorem upperV : '); i1 = t.index('end sevenin')
+    t = t[:i0] + t[i1:]
+    t = t[:t.index('end PEqualNP.Outside.' + TAB_TEMPLATE) + len('end PEqualNP.Outside.' + TAB_TEMPLATE)] + '\n'
+    assert t.count(T_OLD) == 2, t.count(T_OLD); t = t.replace(T_OLD, str(T))
+    def rep(old_, new_, count):
+        nonlocal t
+        assert t.count(old_) == count, (old_, t.count(old_)); t = t.replace(old_, new_)
+    rep('theorem lowerV (t : ℕ) (h : HasCircuitSize 7 target t) : 11 ≤ t := by', f'theorem lowerV (t : ℕ) (h : HasCircuitSize 7 target t) : {m} ≤ t := by', 1)
+    rep('  have hge : 11 ≤ gates.length := by', f'  have hge : {m} ≤ gates.length := by', 1)
+    assert t.startswith('import PEqualNP.Defs\n'); t = t[len('import PEqualNP.Defs\n'):].lstrip('\n')
+    # (the template also names its own structure X by the short form V_meta_105762__k11.X)
+    assert nst.startswith('PEqualNP.Outside.')
+    t = t.replace('PEqualNP.Outside.' + TAB_TEMPLATE, nst).replace(TAB_TEMPLATE + '.', nst[len('PEqualNP.Outside.'):] + '.')
+    return t, dict(NN=NN, pairs=len(pairs))
+
+def build_table(step, tmpl, n, T, w, log=print, kind='value'):
+    """The table route for an increasing seven-input function with an AND/OR circuit w of m gates in hand: the bound
+    "at least m gates" by tab_block.  The file is compiled here.  Returns (text, facts) or None."""
+    t0 = time.time()
+    gates, outw = w; m = len(gates)
+    assert all(run(gates, outw, n, x) == (T >> x) & 1 for x in range(1 << n))
+    name, ns, fn0, tail = ends(kind, step, n, T, m, gates, outw, tmpl); nst = ns + '.Tab'
+    r = tab_block(nst, T, m)
+    if r is None: log('a least true point with one input: not the table route'); return None
+    blk, facts = r
+    out = ['import PEqualNP.Defs', '',
+           f'-- The lower bound is the proof text of the merged {TAB_TEMPLATE} (jascal, pull request 105956, same repository,',
+           '-- Apache-2.0), here in the namespace Tab.  That proof is the seven-input form of L_meta_39269 (Ming-Chih Kao), whose',
+           '-- header names its sources: the search engine of L_meta_1673 by Trey Kind and the root of L-meta-15028 by edmoreno.',
+           f'-- Its search, run by the kernel, shows that every AND/OR/NOT circuit for the function has at least {m} gates.  Only',
+           '-- the data of this function (the rows, the masks, the bound and the circuit of the claimed size) was computed anew.', '',
+           blk,
+           f'namespace {ns}',
+           'open PEqualNP.CircuitLowerBounds PEqualNP.MetaComplexity', '',
+           fn0, '',
+           f'theorem lower_0 : ∀ t : ℕ, HasCircuitSize {n} fn0 t → {m} ≤ t := fun t h => Tab.lowerV t h', '',
+           ] + tail
+    text = '\n'.join(out)
+    work = f'{S}/val/work'; os.makedirs(work, exist_ok=True)
+    path = f'{work}/{name}.lean'; open(path, 'w').write(text)
+    env = dict(os.environ, PATH=os.path.expanduser('~/.elan/bin') + ':' + os.environ['PATH'])
+    lock = ['flock', os.environ['GEN7V_LOCK']] if os.environ.get('GEN7V_LOCK') else []
+    c = subprocess.run(lock + ['python3', '/home/user/pequalnp-proofs/generator/onenot8k/compile_capped.py', path, '12.5', os.environ.get('GEN7V_CSECS', '600')], capture_output=True, text=True, env=env)
+    last = (c.stdout.strip().split('\n') or [''])[-1]
+    log(f'table search, {m} gates, {facts["NN"]} rows: {last}')
+    if c.returncode == 0:
+        return text, dict(k=m, drops=0, base=(7, m), info='seven-input table search', compiled=last, secs=round(time.time() - t0))
+    return None
 
 def build(step, tmpl, secs=300, log=print):
     kd = kind_of(tmpl)
@@ -606,7 +754,7 @@ def build(step, tmpl, secs=300, log=print):
     native_done = False
     if os.environ.get('GEN7V_NATIVE', '1') == '1' and is_mono(n, T):
         native_done = True
-        r7 = build_native(step, tmpl, n, T, log, kind, lo=max(7, bound), hi=int(os.environ.get('GEN7V_HI', '10')))
+        r7 = build_native(step, tmpl, n, T, log, kind, lo=max(7, bound), hi=int(os.environ.get('GEN7V_HI', '12')))
         if r7: return r7
     # the circuit: the bound itself must be reached
     # (a circuit of 7 or 8 gates, when there is one, is found within ten seconds; one of 9 gates took a minute)
