@@ -280,6 +280,9 @@ while True:
     # the responder (generator/respond/auto_respond.py) touches /tmp/ask_now when the desk's list shows new rows;
     # for a short while after that the request is for solid prove steps, the kind those rows are
     if burst: extra = ['--kind', 'prove', '--level', 'solid']
+    # The extra copies ask for solid prove steps only: an unfiltered request also brings hard value units, which
+    # join.txt says to keep twenty minutes before handing back, and on 1 Dec five of those filled all five places.
+    if COPY >= 1: extra = ['--kind', 'prove', '--level', 'solid']
     asked_at = time.time()
     r = subprocess.run(['python3', 'generator/desk.py', 'next', '--another'] + extra, capture_output=True, text=True)
     m = re.search(r'^STEP\s+(L-[a-z]+-\d+)', r.stdout, re.M)
