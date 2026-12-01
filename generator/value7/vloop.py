@@ -22,10 +22,18 @@ MIN = float(sys.argv[sys.argv.index('--minutes') + 1]) if '--minutes' in sys.arg
 COPY = int(sys.argv[sys.argv.index('--copy') + 1]) if '--copy' in sys.argv else 0
 MAXV = int(os.environ.get('VLOOP_MAX', '12'))
 LIST = f'{S}/gaps_sweep.json'
-TRIED = '/tmp/vloop_tried.txt'
-OUT = f'{S}/val/out'
+# VLOOP_FAM=side5: the value rows "On one active row and one active column, table T needs exactly VALUE AND/OR/NOT
+# gates of fan-in at most two" (generator/sidefive/gen5w.py) instead of the seven-input rows
+FAM5 = os.environ.get('VLOOP_FAM') == 'side5'
+TITLE = (r'On one active row and one active column, table \d+ needs exactly VALUE AND/OR/NOT gates' if FAM5
+         else r'The 7-input function with table \d+ has an AND/OR/NOT circuit')
+TRIED = '/tmp/vloop_tried_side5.txt' if FAM5 else '/tmp/vloop_tried.txt'
+OUT = f'{S}/val/out5' if FAM5 else f'{S}/val/out'
 ENV = dict(os.environ, PATH=os.path.expanduser('~/.elan/bin') + ':' + os.environ['PATH'])
-LOGF = f'/tmp/loop_value_{COPY}.log'
+LOGF = f'/tmp/loop_value5_{COPY}.log' if FAM5 else f'/tmp/loop_value_{COPY}.log'
+if FAM5:
+    sys.path.insert(0, f'{ROOT}/generator/sidefive')
+    import gen5w
 os.chdir(ROOT); os.makedirs(OUT, exist_ok=True)
 os.environ['GEN7V_LOCK'] = f'/tmp/lean_six_{COPY % 2}.lock'
 open(LOGF, 'w').close()
@@ -42,7 +50,7 @@ def rows():
         except Exception: pass
     try: gaps = json.load(open(LIST))['gaps']
     except Exception: return []
-    return [g for g in gaps if g.get('kind') == 'value' and re.match(r'The 7-input function with table \d+ has an AND/OR/NOT circuit', g.get('title') or '')
+    return [g for g in gaps if g.get('kind') == 'value' and re.match(TITLE, g.get('title') or '')
             and isinstance(g.get('value_max'), int) and g['value_max'] <= MAXV
             and str(g.get('pr_open', '0')) in ('0', 'None') and not g.get('held_now')]      # (the desk says whether it hands a row out)
 
@@ -135,7 +143,7 @@ def offer(step, tmpl, out, k, facts, last, leased=False):
     return 'sent'
 
 end = time.time() + 60 * MIN
-log('value loop copy', COPY, 'for', MIN, 'minutes; rows with a bound of at most', MAXV)
+log('value loop copy', COPY, 'for', MIN, 'minutes; rows with a bound of at most', MAXV, '| side-five tables' if FAM5 else '')
 dry = False; sent = 0; pending = []; notopen_until = 0; notopen_log = 0; hold_log = 0; cool = {}; LIMIT = int(os.environ.get('VLOOP_N', '100000'))     # VLOOP_N: stop after this many sends (a first trial)
 while time.time() < end and not os.path.exists('/tmp/vloop_stop') and sent < LIMIT:
     # proofs the desk asked to bring back later (another agent held the unit)
@@ -192,7 +200,13 @@ while time.time() < end and not os.path.exists('/tmp/vloop_stop') and sent < LIM
     msgs = []
     # (rows with a loose bound from the hub, 13 and more, have sizes of about 12: only the quick chain is tried there)
     os.environ['GEN7V_SIX'] = '1' if g['value_max'] <= 12 else '0'
-    try: r = gen7v.build(step, tmpl, 120, log=msgs.append)
+    try:
+        if FAM5:
+            code5, r5 = gen5w.build(step, tmpl, g['value_max'], int(os.environ.get('GEN5W_SECS', '60')), msgs.append)
+            r = r5 if code5 == 0 else None
+            if code5: msgs.append(str(r5))
+        else:
+            r = gen7v.build(step, tmpl, 120, log=msgs.append)
     except Exception as e: r = None; msgs.append('error: ' + repr(e)[:120])
     if not r: back('no proof'); log('left alone' + (' (handed back)' if leased else ''), step, '| bound', g['value_max'], '|', ' / '.join(msgs[-2:])[:170]); continue
     text, facts = r; k = facts['k']
