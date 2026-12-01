@@ -62,6 +62,16 @@ def main():
         except Exception as e:
             print('note: the stop notice could not be read; going on')
     if cmd == 'next':
+        # join.txt: up to five units held at a time.  Several loops ask side by side, and each used to count the
+        # held units before asking: two could then pass the same count (eight were held at once on 1 Dec).  So the
+        # count and the request are made under one lock, kept until this process ends (the lease is on disk by
+        # then); a caller waits here, up to three minutes, while five are held.
+        import fcntl
+        _take = open('/tmp/desk_take.lock', 'w'); fcntl.flock(_take, fcntl.LOCK_EX)
+        _t0 = time.time()
+        while len(held()) >= 5 and time.time() - _t0 < 180: time.sleep(2)
+        if len(held()) >= 5:
+            print('not leased: five units are held already (join.txt: up to five at a time); nothing was asked'); return 4
         q = f'handle={HANDLE}&model=unknown'      # join.txt: always send model=, or unknown
         if '--another' in sys.argv: q += '&another=1'
         if '--hard' in sys.argv: q += '&hard=1'
