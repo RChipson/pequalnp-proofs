@@ -515,30 +515,38 @@ def seven_block(ns7, T, m, seed=1, slice_len=6, slices=64):
 def build_native(step, tmpl, n, T, log=print, kind='value', lo=7, hi=10):
     """The native route for an increasing seven-input function: the least AND/OR circuit in sight (m gates, lo..hi),
     and the bound "at least m two-input gates" by the seven-input search of V_meta_104664__k10.  The file is compiled
-    here: if a smaller circuit exists, the search inside Lean finds it and the file is not kept.
+    here: if a smaller circuit exists, the search inside Lean finds it and the file is not kept; a smaller circuit is
+    then looked for with more time, once, and after that a second sample of pairs is tried, once.
     Returns (text, facts) or None."""
     if n != 7 or not is_mono(n, T): log('not an increasing seven-input function: not the native route'); return None
     t0 = time.time()
-    secs = float(os.environ.get('GEN7V_SECS2', '45'))
-    w = None
-    # (the solver's preset for instances that have a solution: a circuit of 10 gates in 17 seconds instead of 45)
-    keep = os.environ.get('CADICAL_ARGS'); os.environ['CADICAL_ARGS'] = '--sat'
-    try:
-        for kk in range(hi, lo - 1, -1):                 # the largest size first, then smaller while one is found
-            r = mono_at(n, kk, T, secs if kk == hi else min(secs, 30))
+    secs = float(os.environ.get('GEN7V_SECS2', '45')); low = float(os.environ.get('GEN7V_SECS3', '15'))
+    def sat(kk, limit):
+        # (the solver's preset for instances that have a solution: a circuit of 10 gates in 17 seconds instead of 45)
+        keep = os.environ.get('CADICAL_ARGS'); os.environ['CADICAL_ARGS'] = '--sat'
+        try: return mono_at(n, kk, T, limit)
+        finally:
+            if keep is None: os.environ.pop('CADICAL_ARGS', None)
+            else: os.environ['CADICAL_ARGS'] = keep
+    def descend(w, start, limit):
+        for kk in range(start, lo - 1, -1):                 # smaller sizes while one is found
+            r = sat(kk, limit)
             if not isinstance(r, tuple): break
             w = r
-    finally:
-        if keep is None: os.environ.pop('CADICAL_ARGS', None)
-        else: os.environ['CADICAL_ARGS'] = keep
-    if w is None: log(f'no AND/OR circuit of {hi} gates found: not the native route'); return None
-    gates, outw = w; m = len(gates)
-    assert all(run(gates, outw, n, x) == (T >> x) & 1 for x in range(1 << n))
-    name, ns, fn0, tail = ends(kind, step, n, T, m, gates, outw, tmpl); ns7 = ns + '.Seven'
+        return w
+    w = sat(hi, secs)
+    if not isinstance(w, tuple): log(f'no AND/OR circuit of {hi} gates found: not the native route'); return None
+    w = descend(w, hi - 1, low)
     work = f'{S}/val/work'; os.makedirs(work, exist_ok=True)
-    for seed in range(1, 1 + int(os.environ.get('GEN7V_TRIES7', '1'))):
-        blk = seven_block(ns7, T, m, seed)
-        if blk is None: log('two inputs look alike on the sample'); continue
+    env = dict(os.environ, PATH=os.path.expanduser('~/.elan/bin') + ':' + os.environ['PATH'])
+    lock = ['flock', os.environ['GEN7V_LOCK']] if os.environ.get('GEN7V_LOCK') else []
+    seed = 1; looked = False
+    for attempt in range(3):
+        gates, outw = w; m = len(gates)
+        assert all(run(gates, outw, n, x) == (T >> x) & 1 for x in range(1 << n))
+        name, ns, fn0, tail = ends(kind, step, n, T, m, gates, outw, tmpl); ns7 = ns + '.Seven'
+        blk = seven_block(ns7, T, m, seed, int(os.environ.get('GEN7V_SLICE', '6')), int(os.environ.get('GEN7V_SLICES', '64')))
+        if blk is None: log('two inputs look alike on the sample'); return None
         out = ['import PEqualNP.Defs', '',
                f'-- The lower bound is the proof text of the merged {SEVEN_TEMPLATE} (huangx19, pull request 105781, same',
                f'-- repository, Apache-2.0), itself the search of L_meta_36404 (Ming-Chih Kao, pull request 46159) at seven',
@@ -564,13 +572,21 @@ def build_native(step, tmpl, n, T, log=print, kind='value', lo=7, hi=10):
                ] + tail
         text = '\n'.join(out)
         path = f'{work}/{name}.lean'; open(path, 'w').write(text)
-        env = dict(os.environ, PATH=os.path.expanduser('~/.elan/bin') + ':' + os.environ['PATH'])
-        lock = ['flock', os.environ['GEN7V_LOCK']] if os.environ.get('GEN7V_LOCK') else []
-        c = subprocess.run(lock + ['python3', '/home/user/pequalnp-proofs/generator/onenot8k/compile_capped.py', path, '12.5', os.environ.get('GEN7V_CSECS', '900')], capture_output=True, text=True, env=env)
+        c = subprocess.run(lock + ['python3', '/home/user/pequalnp-proofs/generator/onenot8k/compile_capped.py', path, '12.5', os.environ.get('GEN7V_CSECS', '600')], capture_output=True, text=True, env=env)
         last = (c.stdout.strip().split('\n') or [''])[-1]
         log(f'native search, {m} gates, seed {seed}: {last}')
         if c.returncode == 0:
             return text, dict(k=m, drops=0, base=(7, m), info='seven-input search', compiled=last, secs=round(time.time() - t0))
+        try: took = float(last.split()[2])
+        except Exception: took = 0
+        if ' over' in last or took > 120: break            # too large for this machine (or far too slow): no second try
+        if not looked and m - 1 >= lo:
+            # the search inside Lean found a derivation: is there a smaller circuit after all?
+            looked = True
+            r = sat(m - 1, 60)
+            if isinstance(r, tuple): w = descend(r, m - 2, low); continue
+        if seed == 1: seed = 2; continue                          # or the sample of pairs was too weak: another one
+        break
     log('the native file does not compile: not settled this way'); return None
 
 def build(step, tmpl, secs=300, log=print):
