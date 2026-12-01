@@ -119,15 +119,16 @@ flock -u 9; exec 9>&-
 REASON=submitted; [ "${ID#R-}" != "$ID" ] && REASON=reduced
 wait_and_release() {
   # (GitHub allows 30 searches a minute for all jobs together: during a burst of sends each waiting release asks
-  # only every 40 seconds)
-  sleep 20
-  for i in $(seq 1 60); do
-    sleep 40
+  # only every 20 seconds, first after 45; a sent unit counts among the five held until it is released, so a
+  # shorter wait lets the next unit be taken sooner)
+  sleep 25
+  for i in $(seq 1 120); do
+    sleep 20
     # our own pull request, not somebody else's on the same step
     if [ "$(gh api -X GET search/issues -f q="repo:open-goat/pequalnp-proofs is:pr author:RChipson in:title $ID" --jq '[.items[] | select(.title == "'$ID'")] | length' 2>/dev/null)" = 1 ]; then
       python3 generator/desk.py release $STEP $REASON; break
     fi
-    [ $i = 60 ] && echo "no pull request seen after 40 minutes: lease NOT released, look at the workflow run"
+    [ $i = 120 ] && echo "no pull request seen after 40 minutes: lease NOT released, look at the workflow run"
   done
 }
 if [ -n "$BG_RELEASE" ]; then
