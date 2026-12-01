@@ -199,6 +199,24 @@ def value7_file(step, tmpl):
     os.replace(tmp, out)
     ok, last = capped(out)
     return (out, k, last) if ok else (None, None, 'does not compile here: ' + last)
+def gh_seen(step):
+    # how many pull requests upstream carry this unit in their title: '0', '1', ... or '' when GitHub would not say
+    # (30 searches a minute for all loops together: the calls are spaced under the lock the sweeps use)
+    import fcntl
+    for attempt in range(3):
+        with open('/tmp/gh_search.lock', 'a+') as f:
+            fcntl.flock(f, fcntl.LOCK_EX); f.seek(0)
+            try: last = float(f.read().strip() or 0)
+            except Exception: last = 0
+            wait = last + 2.4 - time.time()
+            if wait > 0: time.sleep(wait)
+            r = subprocess.run(['gh', 'api', '-X', 'GET', 'search/issues', '-f', f'q=repo:open-goat/pequalnp-proofs is:pr in:title {step}',
+                                '--jq', '[.items[] | select(.title | startswith("' + step + '"))] | length'], capture_output=True, text=True)
+            f.seek(0); f.truncate(); f.write(str(time.time())); f.flush()
+        out = r.stdout.strip()
+        if r.returncode == 0 and out.isdigit(): return out
+        time.sleep(10)
+    return ''
 def sent_word(s):
     # what the send script reported: it prints "release of ..." only when the proof went out (when another team's
     # pull request is already there it sends nothing and hands the unit back)
@@ -310,6 +328,11 @@ while True:
     d = json.load(open(f'.pnp/{step}.json')); g = d['gap']; stmt = (g.get('statement') or g.get('template') or '').strip(); title = g.get('title', '')   # a value row has a template, not a statement
     log('GIVEN', step, '|', title[:110], '| pr_open', g.get('pr_open'), '| terms', (d['lease'].get('terms') or {}))
     hold(step, 'out_of_time')   # the lease is renewed every five minutes from now on
+    # GitHub is asked whether a pull request for this unit is already waiting: the desk's own list runs minutes
+    # behind, and on 1 Dec three one-NOT proofs in a row were built (two minutes each) for units that had one.
+    seen = gh_seen(step)
+    if seen not in ('0', ''):
+        g['pr_open'] = seen; log(step, ': GitHub shows a pull request already waiting; nothing is built')
     lo, up = LOW.match(stmt), UP.match(stmt)
     ready = f'generator/ready/{step.replace("-", "_")}.lean'
     if os.path.exists(ready) and stmt in open(ready).read() and str(g.get('pr_open', '0')) in ('0', 'None'):
