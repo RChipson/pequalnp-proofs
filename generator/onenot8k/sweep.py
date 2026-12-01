@@ -372,8 +372,10 @@ def build(step, stmt):
     try:
         sz = json.load(open(out + '.json'))['sizes']; top1 = max(v for k, v in sz.items() if len(k) == 1)
     except Exception: top1 = 0
-    if top1 >= gates - 1:
-        # a sub-bound only one below the whole graph's: such files went past 12 GB here every time (28 Nov)
+    if top1 >= gates - 1 and gates >= 13:
+        # a sub-bound only one below the whole graph's: such files went past 12 GB here every time (28 Nov, graphs
+        # of 13 and 14 gates).  Smaller graphs are not affected: three files of 10, 11 and 12 gates with such a
+        # part compiled here in 30 seconds and 5 GB each (1 Dec).
         return None, f'{gates} gates with a {top1}-gate part: its file needs more memory than this machine has'
     # one compile at a time; a 15-gate file on one thread, so that only one heavy step is in memory at a time
     pre = 'LEAN_ARGS=-j1 ' if gates >= 15 else ''
