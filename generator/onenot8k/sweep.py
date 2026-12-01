@@ -81,9 +81,16 @@ def free_rows():
     ALLG = {g['id']: g for g in gaps}
     HASPR = {g['id'] for g in gaps if str(g.get('pr_open', '0')) not in ('0', 'None')}
     TWINPR = {g.get('twin_of') for g in gaps if g['id'] in HASPR and g.get('twin_of')}
+    # (six-input rows with a proof made ahead count even while another agent holds them: such a proof is offered with
+    # next --proof-of, which the reference script describes as "leases a unit you already hold a checked proof of,
+    # even while another agent holds it"; the desk then names the time to bring it back, or hands the unit over.
+    # On 1 Dec, 95 of the 104 rows of a posting had a kept proof and 4 were sent: the others were held by the time
+    # the list showed them, and were passed over.)
+    kt = kept_tables() if FAM == 'six' else set()
     return [g for g in gaps if g.get('title', '').startswith(FAMILY) and str(g.get('pr_open', '0')) in ('0', 'None')
             # (a row posted in the last minutes has no offerable flag on the list yet: it counts as offerable)
-            and (K15 or S5 or (g.get('offerable_now') is not False and not g.get('held_now')))]
+            and (K15 or S5 or (g.get('offerable_now') is not False and not g.get('held_now'))
+                 or (kt and g.get('held_now') and title_table(g) in kt))]
 
 def pr_seen(step):
     # How many pull requests upstream carry this step in their title, as text: '0', '1', ... or '' when GitHub
@@ -534,6 +541,13 @@ if SIX:
         seen = '0' if getattr(ready[1], 'pre', False) else pr_seen(want)
         if seen not in ('0', ''):
             log('left alone', want, '| a pull request for it is already waiting'); continue
+        if FAM == 'six' and getattr(ready[1], 'pre', False):
+            # a proof made ahead: offered at once with next --proof-of; when the desk names a later time (another
+            # agent holds the row) the proof is kept and offered again then
+            out, why = build_six(want, stmt, ready)
+            if out:
+                if not send_proved(want, out, stmt): stash(want, out, stmt); log('kept for later', want, '| a proof made ahead')
+            continue
         if FAM == 'six' and g.get('offerable_now') is None:
             # listed, but not opened by the desk yet: the proof is made now and waits (retry_ready sends it the
             # moment the list shows the row as open)
