@@ -133,6 +133,32 @@ def render(step, tmpl, T, gates, outw):
     t = t.replace('import PEqualNP.Defs\n', 'import PEqualNP.Defs\n\n' + note, 1)
     return t, dict(k=V, table=T, pairs=P)
 
+NO_PAT = re.compile(r'¬ \(∃ C : PEqualNP\.CircuitLowerBounds\.Circuit, PEqualNP\.MetaComplexity\.FanInTwo C ∧ '
+                    r'PEqualNP\.MetaComplexity\.NestedCover\.ReadsBack 10 C ∧ C\.size ≤ (\d+) ∧ '
+                    r'PEqualNP\.Represents\.Represents \(fun \(i : Fin 5\) \(j : Fin 5\) => Nat\.testBit (\d+) \(5 \* i\.val \+ j\.val\)\) C\)')
+
+def render_no(step, stmt):
+    """The row "Side-five table T: no AND/OR/NOT circuit of at most k gates ...", by the same text: its theorem
+    no_smaller is that statement, with the cap k.  (text, facts), or None when the statement is not of this form.
+    Whether a circuit of k gates exists is decided by Lean: if one does, the file does not compile."""
+    m = NO_PAT.fullmatch(' '.join(stmt.split()))
+    if not m: return None
+    k, T = int(m.group(1)), int(m.group(2))
+    V = k + 1
+    dummy = ('(∃ C : PEqualNP.CircuitLowerBounds.Circuit, PEqualNP.MetaComplexity.FanInTwo C ∧ PEqualNP.MetaComplexity.NestedCover.ReadsBack 10 C ∧ '
+             'C.size ≤ @@VALUE@@ ∧ PEqualNP.Represents.Represents (fun (i : Fin 5) (j : Fin 5) => Nat.testBit %d (5 * i.val + j.val)) C) ∧ True' % T)
+    r = render('L-meta-0', dummy, T, [('or', 0, 1)] * V, 0)
+    if r is None: return None
+    t, facts = r
+    vname = f'V_meta_0__k{V}'; name = step.replace('-', '_')
+    i0 = t.index('def wit : PEqualNP.CircuitLowerBounds.Circuit := '); i1 = t.index('theorem no_smaller : ', i0)
+    t = t[:i0] + t[i1:]
+    i0 = t.index(f'end PEqualNP.Outside.{vname}')
+    t = t[:i0] + f'end PEqualNP.Outside.{vname}\n\ntheorem PEqualNP.Outside.{vname} : (\n{stmt.strip()}\n) :=\n  PEqualNP.Outside.{vname}.no_smaller\n'
+    t = t.replace(vname, name)
+    t = t.replace('and the circuit of the claimed size) was computed anew.', 'of this row) was computed anew; the row is its theorem no_smaller.')
+    return t, dict(cap=k, table=T, pairs=facts['pairs'])
+
 TEMPLATE_B = 'V_meta_123890__k10'; TB_OLD = '16096385'; CB_OLD = 9
 def render_b(step, tmpl, T, gates, outw):
     """The same data in the proof text of the merged V_meta_123890__k10 (aenkod, pull request 133210, same
@@ -232,6 +258,11 @@ def build(step, tmpl, vmax, secs=60, log=print):
     return 0, r
 
 if __name__ == '__main__':
+    if sys.argv[1] == '--no':
+        # python3 gen5w.py --no <step id> <statement file> <out.lean>: a "no circuit of at most k gates" row
+        r = render_no(sys.argv[2], open(sys.argv[3]).read())
+        if r is None: print('not a row of this family'); sys.exit(3)
+        open(sys.argv[4], 'w').write(r[0]); print('written (no circuit; the search of V_meta_123633__k9):', r[1]); sys.exit(0)
     step, tf, out, vmax = sys.argv[1:5]; secs = int(sys.argv[5]) if len(sys.argv) > 5 else 60
     code, r = build(step, open(tf).read(), int(vmax), secs)
     if code: print(r); sys.exit(code)

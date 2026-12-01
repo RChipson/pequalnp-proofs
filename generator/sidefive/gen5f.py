@@ -22,6 +22,15 @@ def build(step, stmt, secs=30):
     cells = [(u, v) for u in range(5) for v in range(5)]
     tr = [c for c in cells if T >> (5 * c[0] + c[1]) & 1]; fa = [c for c in cells if c not in tr]
     if not tr or not fa: return 1, 'a constant table'
+    if k <= int(os.environ.get('GEN5F_NEW_MAX', '8')):
+        # Caps up to 8: the search text of the merged V_meta_123633__k9 (generator/sidefive/gen5w.py, render_no),
+        # whose file compiles in 20 to 30 seconds at these caps.  A short look for a circuit first; Lean decides
+        # the rest (if a circuit of k gates exists the file does not compile).
+        q8 = gen5c.notsearch(5, T, k, 8)
+        if isinstance(q8, tuple): return 1, 'an AND/OR/NOT circuit of %d gates exists' % k
+        import gen5w
+        r8 = gen5w.render_no(step, ' '.join(stmt.split()))
+        if r8: return 0, r8[0]
     q = gen5c.notsearch(5, T, k, secs)
     if q is not None: return 1, ('an AND/OR/NOT circuit of %d gates exists' % k) if isinstance(q, tuple) else 'the solver did not settle the row in the time'
     # 60 pairs (true cell, false cell): every pair when there are at most 60, otherwise 60 spread evenly
