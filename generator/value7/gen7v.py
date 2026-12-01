@@ -16,6 +16,12 @@ This program computes the data: the exact sizes of all restrictions to at most f
 the certificate of its last function and the circuit.  If the chain's bound is below the least size for which a
 circuit is found, the method does not settle the row and nothing is written.
 
+For an increasing function (one no input can turn off) a second route comes first (build_native): the proof text of
+the merged V_meta_104664__k10 (huangx19, pull request 105781, same repository, Apache-2.0), which is the search of
+L_meta_36404 (Ming-Chih Kao, pull request 46159) at seven inputs: over 128 pairs (true point, false point) Lean's
+kernel shows that m - 1 two-input gates do not suffice, and an AND/OR circuit of m gates is the witness.  It settles
+sizes 7 to 10 (a file of size 10 compiles here in 35 seconds and 4.4 GB; size 11 does not fit in the memory).
+
   python3 gen7v.py <step id> <template file> <out.lean> [seconds]
 Prints `VALUE k` and writes the file (exit 0); exit 1: not settled; exit 2: not such a row."""
 import itertools, os, re, subprocess, sys, time
@@ -430,6 +436,143 @@ def build_six(step, tmpl, n, T, L, secs, log=print, kind='value'):
             return text, dict(k=k, drops=1, base=(6, L), info='six-input search', compiled=last, secs=round(time.time() - t0))
     log('no restriction gave a file that compiles: not settled'); return None
 
+SEVEN_TEMPLATE = 'V_meta_104664__k10'
+def pairs7(n, T, seed=1):
+    """128 pairs (true point, false point) of the function: every pair at distance 1 first (evenly over the inputs
+    when there are more than 128), then pairs at distance 2, then the rest."""
+    import random
+    f = lambda x: T >> x & 1; N = 1 << n
+    tr = [x for x in range(N) if f(x)]; fa = [x for x in range(N) if not f(x)]
+    near = [(p, p ^ (1 << j)) for p in tr for j in range(n) if not f(p ^ (1 << j))]
+    far = [(p, q) for p in tr for q in fa if bin(p ^ q).count('1') == 2]
+    rnd = random.Random(seed); rnd.shuffle(far)
+    if len(near) > 128:
+        by = {j: [pq for pq in near if pq[0] ^ pq[1] == 1 << j] for j in range(n)}
+        for j in by: rnd.shuffle(by[j])
+        near = []
+        while len(near) < 128:
+            for j in range(n):
+                if by[j] and len(near) < 128: near.append(by[j].pop())
+    ps = (near + far)[:128]
+    if len(ps) < 128:
+        rest = [(p, q) for p in tr for q in fa if bin(p ^ q).count('1') > 2]; rnd.shuffle(rest); ps = (ps + rest)[:128]
+    i = 0
+    while len(ps) < 128: ps.append(ps[i]); i += 1
+    return ps, len(near)
+
+def seven_block(ns7, T, m, seed=1, slice_len=6, slices=64):
+    """A lower bound for a seven-input function by the search of the merged V_meta_104664__k10 (huangx19, pull
+    request 105781, same repository, Apache-2.0; the search is that of L_meta_36404, Ming-Chih Kao, pull request
+    46159, at seven inputs): over 128 pairs (true point, false point), evaluated by Lean's kernel in slices of the
+    root's children, every AND/OR/NOT circuit for the function has more than m - 1 two-input gates.  The text is that
+    proof's, in the namespace ns7, up to its theorem `bound`; only the 128 pairs and the depth are this function's."""
+    n = m - 1; k = m - 2; e = m - 7
+    if e < 0: return None
+    ps, nnear = pairs7(7, T, seed)
+    row = lambda j: sum((p >> j & 1) << i for i, (p, q) in enumerate(ps)) | sum((q >> j & 1) << (128 + i) for i, (p, q) in enumerate(ps))
+    rows = [row(j) for j in range(7)]
+    if len(set(rows)) < 7: return None
+    t = subprocess.run(['git', '-C', '/home/user/pequalnp-proofs', 'show', f'upstream/main:lean/PEqualNP/Outside/{SEVEN_TEMPLATE}.lean'],
+                       capture_output=True, text=True, check=True).stdout
+    a = t.index('def F (x : Fin 7 → Bool)'); head, tail = t[:a], t[a:]
+    tail = tail[:tail.index('theorem tbl : ')]
+    def rep(old, new, count):
+        nonlocal tail
+        assert tail.count(old) == count, (old, tail.count(old)); tail = tail.replace(old, new)
+    rep('searchN 0 8 ', f'searchN 0 {k} ', 2)
+    rep('9 < binaryCost gs', f'{n} < binaryCost gs', 2)
+    rep('run_of_build t 9 _', f'run_of_build t {n} _', 1)
+    rep("ht' hD 8 (inputs.map", f"ht' hD {k} (inputs.map", 1)
+    rep('ws.length ≤ 8 + 2', f'ws.length ≤ {k} + 2', 2)
+    rep('root 0 8 3 rowsN = false := root_split 0 8 3 rowsN root_goal pr', f'root 0 {k} {e} rowsN = false := root_split 0 {k} {e} rowsN root_goal pr', 1)
+    rep('have e : 8 + 2 - rowsN.length = 3 := by decide', f'have e : {k} + 2 - rowsN.length = {e} := by decide', 1)
+    w64 = lambda v: [(v >> sft) & (2 ** 64 - 1) for sft in (192, 128, 64, 0)]
+    blk = ''
+    for j, v in enumerate(rows): blk += f'def r{j} : W := (' + ' ++ '.join(f'0x{x:x}#64' for x in w64(v)) + ' : BitVec 256)\n'
+    blk += 'def rows : List W := [r0, r1, r2, r3, r4, r5, r6]\n'
+    for j, v in enumerate(rows):
+        x = w64(v); blk += f'def n{j} : ℕ := (((0x{x[0]:x} * 2 ^ 64 + 0x{x[1]:x}) * 2 ^ 64 + 0x{x[2]:x}) * 2 ^ 64 + 0x{x[3]:x})\n'
+    i0 = tail.index('def r0 : W := '); i1 = tail.index('def rowsN : List ℕ := ')
+    tail = tail[:i0] + blk + tail[i1:]
+    so = 'set_option maxRecDepth 100000 in\nset_option maxHeartbeats 0 in\n'
+    cuts = list(range(0, slices * slice_len, slice_len)); last = cuts[-1] + slice_len
+    ch = f'def kR : List (ℕ × List ℕ) := kidsRoot {e} rowsN\n\n'
+    ch += so + f'theorem qr_{last} : anyK (node 0 {k}) (List.drop {last} kR) = false := by\n  decide +kernel\n'
+    nxt = last
+    for cc in reversed(cuts):
+        ch += so + f'theorem cr_{cc} : anyK (node 0 {k}) (List.take {nxt - cc} (List.drop {cc} kR)) = false := by\n  decide +kernel\n'
+        ch += f'theorem qr_{cc} : anyK (node 0 {k}) (List.drop {cc} kR) = false :=\n  chainK (node 0 {k}) kR {cc} {nxt - cc} {nxt} rfl cr_{cc} qr_{nxt}\n'
+        nxt = cc
+    ch += f'theorem pr : anyK (node 0 {k}) kR = false := startK _ _ qr_0\n\n'
+    i0 = tail.index('def kR : List (ℕ × List ℕ) := kidsRoot 3 rowsN'); i1 = tail.index('theorem root_goal : ')
+    tail = tail[:i0] + ch + tail[i1:]
+    T_OLD = '18446457079683149824 * 2 ^ 64 + 17207128276275822592'
+    assert tail.count(T_OLD) == 1; tail = tail.replace(T_OLD, f'{T >> 64} * 2 ^ 64 + {T & (2 ** 64 - 1)}')
+    assert head.startswith('import PEqualNP.Defs\n'); head = head[len('import PEqualNP.Defs\n'):].lstrip('\n')
+    text = (head + tail).replace('PEqualNP.Outside.' + SEVEN_TEMPLATE, ns7).rstrip() + f'\n\nend {ns7}\n'
+    return text
+
+def build_native(step, tmpl, n, T, log=print, kind='value', lo=7, hi=10):
+    """The native route for an increasing seven-input function: the least AND/OR circuit in sight (m gates, lo..hi),
+    and the bound "at least m two-input gates" by the seven-input search of V_meta_104664__k10.  The file is compiled
+    here: if a smaller circuit exists, the search inside Lean finds it and the file is not kept.
+    Returns (text, facts) or None."""
+    if n != 7 or not is_mono(n, T): log('not an increasing seven-input function: not the native route'); return None
+    t0 = time.time()
+    secs = float(os.environ.get('GEN7V_SECS2', '45'))
+    w = None
+    # (the solver's preset for instances that have a solution: a circuit of 10 gates in 17 seconds instead of 45)
+    keep = os.environ.get('CADICAL_ARGS'); os.environ['CADICAL_ARGS'] = '--sat'
+    try:
+        for kk in range(hi, lo - 1, -1):                 # the largest size first, then smaller while one is found
+            r = mono_at(n, kk, T, secs if kk == hi else min(secs, 30))
+            if not isinstance(r, tuple): break
+            w = r
+    finally:
+        if keep is None: os.environ.pop('CADICAL_ARGS', None)
+        else: os.environ['CADICAL_ARGS'] = keep
+    if w is None: log(f'no AND/OR circuit of {hi} gates found: not the native route'); return None
+    gates, outw = w; m = len(gates)
+    assert all(run(gates, outw, n, x) == (T >> x) & 1 for x in range(1 << n))
+    name, ns, fn0, tail = ends(kind, step, n, T, m, gates, outw, tmpl); ns7 = ns + '.Seven'
+    work = f'{S}/val/work'; os.makedirs(work, exist_ok=True)
+    for seed in range(1, 1 + int(os.environ.get('GEN7V_TRIES7', '1'))):
+        blk = seven_block(ns7, T, m, seed)
+        if blk is None: log('two inputs look alike on the sample'); continue
+        out = ['import PEqualNP.Defs', '',
+               f'-- The lower bound is the proof text of the merged {SEVEN_TEMPLATE} (huangx19, pull request 105781, same',
+               f'-- repository, Apache-2.0), itself the search of L_meta_36404 (Ming-Chih Kao, pull request 46159) at seven',
+               '-- inputs, here in the namespace Seven: a search over 128 pairs (true point, false point), evaluated by the',
+               f'-- kernel, shows that every AND/OR/NOT circuit for the function has at least {m} two-input gates.  Only the data',
+               '-- of this function (the pairs, the depth, the slices and the circuit of the claimed size) was computed anew.', '',
+               blk,
+               f'namespace {ns}',
+               'open PEqualNP.CircuitLowerBounds PEqualNP.MetaComplexity', '',
+               fn0, '',
+               f'theorem bridge0 : ∀ x : Fin {n} → Bool, fn0 x = Seven.F x := by', '  intro x; rfl', '',
+               f'theorem lower_0 : ∀ t : ℕ, HasCircuitSize {n} fn0 t → {m} ≤ t := by',
+               '  rintro t ⟨C, hfan, hsize, heval⟩',
+               '  have hleg : ∀ g ∈ C.gates, Seven.legal g := by',
+               '    intro g hg',
+               '    obtain ⟨hop, hlen⟩ := hfan g hg',
+               '    simp only [Set.mem_insert_iff, Set.mem_singleton_iff] at hop',
+               '    exact ⟨hop, hlen⟩',
+               '  have hb := Seven.bound C.gates C.output hleg (fun x => (heval x).trans (bridge0 x))',
+               '  have hle : Seven.binaryCost C.gates ≤ C.gates.length := List.length_filter_le _ _',
+               '  have hsz : C.size = C.gates.length := rfl',
+               '  omega', '',
+               ] + tail
+        text = '\n'.join(out)
+        path = f'{work}/{name}.lean'; open(path, 'w').write(text)
+        env = dict(os.environ, PATH=os.path.expanduser('~/.elan/bin') + ':' + os.environ['PATH'])
+        lock = ['flock', os.environ['GEN7V_LOCK']] if os.environ.get('GEN7V_LOCK') else []
+        c = subprocess.run(lock + ['python3', '/home/user/pequalnp-proofs/generator/onenot8k/compile_capped.py', path, '12.5', os.environ.get('GEN7V_CSECS', '900')], capture_output=True, text=True, env=env)
+        last = (c.stdout.strip().split('\n') or [''])[-1]
+        log(f'native search, {m} gates, seed {seed}: {last}')
+        if c.returncode == 0:
+            return text, dict(k=m, drops=0, base=(7, m), info='seven-input search', compiled=last, secs=round(time.time() - t0))
+    log('the native file does not compile: not settled this way'); return None
+
 def build(step, tmpl, secs=300, log=print):
     kd = kind_of(tmpl)
     if not kd: log('not a row of this family'); return None
@@ -440,6 +583,13 @@ def build(step, tmpl, secs=300, log=print):
     t0 = time.time()
     bound, cost, _ = best(n, T)
     log(f'chain bound {bound} ({round(time.time() - t0)} s)')
+    # an increasing function: the seven-input search first (its file declares no type, so it needs no reader; it
+    # settles sizes 7 to 10, where the chain below stops at about 8)
+    native_done = False
+    if os.environ.get('GEN7V_NATIVE', '1') == '1' and is_mono(n, T):
+        native_done = True
+        r7 = build_native(step, tmpl, n, T, log, kind, lo=max(7, bound), hi=int(os.environ.get('GEN7V_HI', '10')))
+        if r7: return r7
     # the circuit: the bound itself must be reached
     # (a circuit of 7 or 8 gates, when there is one, is found within ten seconds; one of 9 gates took a minute)
     lim = float(os.environ.get('GEN7V_SECS', '20')) * (1 if bound <= 8 or is_mono(n, T) else 4.5)
