@@ -520,7 +520,9 @@ def build_native(step, tmpl, n, T, log=print, kind='value', lo=7, hi=10):
     Returns (text, facts) or None."""
     if n != 7 or not is_mono(n, T): log('not an increasing seven-input function: not the native route'); return None
     t0 = time.time()
-    secs = float(os.environ.get('GEN7V_SECS2', '45')); low = float(os.environ.get('GEN7V_SECS3', '15'))
+    # (measured on 45 merged rows, three searches side by side: a circuit of 10 gates in 0 to 17 seconds, mostly under
+    # 2; one of 9 gates in 0 to 20; "none of 8 gates" settled in about 10, "none of 9" never within a minute)
+    secs = float(os.environ.get('GEN7V_SECS7', '30')); low = float(os.environ.get('GEN7V_SECS3', '20'))
     def sat(kk, limit):
         # (the solver's preset for instances that have a solution: a circuit of 10 gates in 17 seconds instead of 45)
         keep = os.environ.get('CADICAL_ARGS'); os.environ['CADICAL_ARGS'] = '--sat'
