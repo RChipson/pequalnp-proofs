@@ -371,7 +371,10 @@ def build(step, stmt):
     if r.returncode != 0: return None, (r.stdout + r.stderr).strip()[-200:]
     try: gates = json.load(open(out + '.json'))['m']
     except Exception: gates = 0
-    if gates >= 15:
+    if gates >= int(os.environ.get('ONENOT_MAX', '13')):
+        # (13 and 14 gates: 5 to 12 GB and up to six minutes; next to the other loops' compiles that ran the
+        # machine out of memory on 1 Dec, so such a row is handed back while the loops run side by side.
+        # ONENOT_MAX=15 allows them again for a sweep that runs alone.)
         return None, f'a {gates}-gate graph: its file takes too long and too much memory to compile here'
     try:
         sz = json.load(open(out + '.json'))['sizes']; top1 = max(v for k, v in sz.items() if len(k) == 1)
