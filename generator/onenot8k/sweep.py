@@ -371,10 +371,10 @@ def build(step, stmt):
     if r.returncode != 0: return None, (r.stdout + r.stderr).strip()[-200:]
     try: gates = json.load(open(out + '.json'))['m']
     except Exception: gates = 0
-    if gates >= int(os.environ.get('ONENOT_MAX', '13')):
-        # (13 and 14 gates: 5 to 12 GB and up to six minutes; next to the other loops' compiles that ran the
-        # machine out of memory on 1 Dec, so such a row is handed back while the loops run side by side.
-        # ONENOT_MAX=15 allows them again for a sweep that runs alone.)
+    if gates >= int(os.environ.get('ONENOT_MAX', '14')):
+        # (14 gates: up to 12 GB and six minutes; next to the other loops' compiles that ran the machine out of
+        # memory on 1 Dec, so such a row is handed back while the loops run side by side.  13 gates are within
+        # reach since gen8k.py leaves the largest table entries out and cuts the root into slices: 6 GB, 135 s.)
         return None, f'a {gates}-gate graph: its file takes too long and too much memory to compile here'
     try:
         sz = json.load(open(out + '.json'))['sizes']; top1 = max(v for k, v in sz.items() if len(k) == 1)
@@ -391,7 +391,8 @@ def build(step, stmt):
     # ran out behind it)
     # (graphs under 13 gates need 5 GB and half a minute: two of those side by side, on the locks the six-input and
     # seven-input loops use; the larger ones one at a time)
-    lk = '/tmp/lean.lock' if gates >= 13 else f'/tmp/lean_six_{COPY % 2}.lock'
+    # (a 13-gate file: one at a time, and in place of one of the two small compiles)
+    lk = f'/tmp/lean.lock flock /tmp/lean_six_{COPY % 2}.lock' if gates >= 13 else f'/tmp/lean_six_{COPY % 2}.lock'
     c = subprocess.run(f'{pre}flock {lk} python3 generator/onenot8k/compile_capped.py {out} 12.0 420', shell=True,
                        capture_output=True, text=True, env=ENV)
     last = (c.stdout.strip().split('\n') or [''])[-1]

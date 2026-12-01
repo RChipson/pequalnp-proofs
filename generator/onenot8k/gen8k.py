@@ -387,7 +387,12 @@ def build(step, stmt, secs=20.0, seed=1, log=print):
     log(f'sizes: whole graph {m}; minus one vertex {[size[(v,)] for v in V]}; searches took {time.time() - t0:.0f} s; rows {NN}')
     L = m - 1
     def tab(d):
-        ent = [(sum(1 << v for v in Z), size[Z]) for Z in itertools.combinations(V, d) if size[Z] >= 1]
+        # (GEN8K_TABMAX: entries above this size are left out of the tables.  Each entry is a bound the file proves by a
+        # search of its own, and for a graph of 13 gates the largest ones cost more memory than the root they would
+        # shorten: with them the file of L-meta-117667 went past 12 GB, without them it compiled in 135 seconds and
+        # 6 GB, the root cut into slices.)
+        tabmax = int(os.environ.get('GEN8K_TABMAX', '10' if m >= 13 else '99'))
+        ent = [(sum(1 << v for v in Z), size[Z]) for Z in itertools.combinations(V, d) if 1 <= size[Z] <= tabmax]
         return '[' + ', '.join(f'({a}, {b})' for a, b in sorted(ent)) + ']'
     if m >= 15 or os.environ.get('GEN8K_T15'):
         if m > 16: log('more than 16 gates: beyond both templates'); return None
@@ -413,28 +418,63 @@ def build(step, stmt, secs=20.0, seed=1, log=print):
     i0 = t.index('theorem root_0 : chk [] rt 0 '); i0 = t.rfind('set_option maxRecDepth', 0, t.rfind('set_option maxHeartbeats', 0, i0))
     i1 = t.index('open PEqualNP.CircuitLowerBounds PEqualNP.MetaComplexity\nsection circuit')
     so = 'set_option maxRecDepth 100000 in\nset_option maxHeartbeats 0 in\n'
-    blk = ''
-    for q in range(4): blk += so + f'theorem root_{q} : chk [] rt 0 {L - 1} {q} FF 1 = false := by decide +kernel\n'
-    hi = list(range(4, L))
-    blk += so + f'theorem root_hi : okT [] rt 0 {L} {hi} = true := by decide +kernel\n'
-    blk += f'lemma iroot : Imp [] 0 {L} := imp_ts (Or.inl rfl) root_p (by norm_num) ir (fun t ht => by\n  have h := root_hi\n'
-    blk += '  simp only [okT, List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true, Bool.not_eq_true\'] at h\n'
-    blk += '  obtain ⟨' + ', '.join(f'h{q}' for q in hi) + '⟩ := h\n  interval_cases t\n'
-    cases = [f'  · exact one root_{q}' for q in range(4)] + [f'  · exact one h{q}' for q in hi]
-    blk += '\n'.join(cases) + ')\n'
-    for q in (1, 2, 3): blk += so + f'theorem proot_{q} : chk [] rt 0 {L} {q} FF 1 = false := by decide +kernel\n'
-    hi2 = list(range(4, L + 1))
-    blk += so + f'theorem proot_hi : okT [] rt 0 {L + 1} {hi2} = true := by decide +kernel\n'
-    blk += 'lemma iroot_pos {t : ℕ} {S : Finset ℕ} (ht1 : 1 ≤ t) (hS : (S : Set ℕ) ⊆ C (mz 0) (WZ [] 0))\n'
-    blk += f'    (hl : Live Z0 (mz 0) (tz 0) {L} t S) : False := by\n'
-    blk += f'  have hmin : ∀ q < {L}, ¬ Sol Z0 (mz 0) (tz 0) q (C (mz 0) (WZ [] 0)) := fun q hq => iroot q hq\n'
-    blk += f'  have hm0 : Min Z0 (mz 0) (tz 0) {L} t S := ⟨hl, fun q hq hs => hmin q hq (hs.mono le_rfl (by rintro x (hx | hx); exact hS hx; exact Or.inr hx))⟩\n'
-    blk += f'  have htk : t < {L + 1} := by have := hm0.size.2; omega\n'
-    blk += f'  have hM : ∃ M : List (ℕ × ℕ), mFull M = true ∧ ∀ p ∈ M, chk [] rt 0 {L} t p.1 p.2 = false := by\n    have h := proot_hi\n'
-    blk += '    simp only [okT, List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true, Bool.not_eq_true\'] at h\n'
-    blk += '    obtain ⟨' + ', '.join(f'h{q}' for q in hi2) + '⟩ := h\n    interval_cases t\n'
-    blk += '\n'.join([f'    · exact one proot_{q}' for q in (1, 2, 3)] + [f'    · exact one h{q}' for q in hi2]) + '\n'
-    blk += f'  exact imp_of_live (L := {L + 1}) (Or.inl rfl) root_p (by norm_num) ir (by omega) hS hl hmin (Or.inr hM)\n'
+    if os.environ.get('GEN8K_SLICED', '1' if m >= 13 else '0') == '1' and 'def MM : ℕ := 214' in t:
+        # Every root check cut into twelve by the residues modulo 214 that the search buckets its pairs by (the
+        # cut of the merged V_meta_105762__k11, jascal, pull request 105956): one large evaluation by the kernel
+        # becomes twelve small ones, and the memory the file needs falls with it.
+        masks = [('0x1ffff', 1), ('0x7fffe0000', 0), ('0x1ffff800000000', 0), ('0x7fffe0000000000000', 0), ('0x1ffff800000000000000000', 0),
+                 ('0x7fffe0000000000000000000000', 0), ('0xffff800000000000000000000000000', 0), ('0x3ffff0000000000000000000000000000000', 0),
+                 ('0xffffc00000000000000000000000000000000000', 0), ('0x3ffff0000000000000000000000000000000000000000', 0),
+                 ('0xffffc00000000000000000000000000000000000000000000', 0), ('0x3ffff0000000000000000000000000000000000000000000000000', 0)]
+        assert sum(int(m, 16) for m, _ in masks) == 2 ** 214 - 1
+        ml = '[' + ', '.join(f'({m}, {f})' for m, f in masks) + ']'
+        blk = ''
+        for q in range(L):
+            for j, (mk, fl) in enumerate(masks): blk += so + f'theorem root_{q}_{j} : chk [] rt 0 {L - 1} {q} {mk} {fl} = false := by decide +kernel\n'
+        blk += f'lemma iroot : Imp [] 0 {L} := imp_ts (Or.inl rfl) root_p (by norm_num) ir (fun t ht => by\n  interval_cases t\n'
+        for q in range(L):
+            blk += f'  · refine ⟨{ml}, by decide +kernel, fun p hp => ?_⟩\n'
+            blk += '    simp only [List.mem_cons, List.mem_nil_iff, or_false] at hp\n'
+            blk += '    rcases hp with ' + ' | '.join(['rfl'] * len(masks)) + '\n'
+            blk += ''.join(f'    · exact root_{q}_{j}\n' for j in range(len(masks)))
+        blk = blk.rstrip('\n') + ')\n'
+        for q in range(1, L + 1):
+            for j, (mk, fl) in enumerate(masks): blk += so + f'theorem proot_{q}_{j} : chk [] rt 0 {L} {q} {mk} {fl} = false := by decide +kernel\n'
+        blk += 'lemma iroot_pos {t : ℕ} {S : Finset ℕ} (ht1 : 1 ≤ t) (hS : (S : Set ℕ) ⊆ C (mz 0) (WZ [] 0))\n'
+        blk += f'    (hl : Live Z0 (mz 0) (tz 0) {L} t S) : False := by\n'
+        blk += f'  have hmin : ∀ q < {L}, ¬ Sol Z0 (mz 0) (tz 0) q (C (mz 0) (WZ [] 0)) := fun q hq => iroot q hq\n'
+        blk += f'  have hm0 : Min Z0 (mz 0) (tz 0) {L} t S := ⟨hl, fun q hq hs => hmin q hq (hs.mono le_rfl (by rintro x (hx | hx); exact hS hx; exact Or.inr hx))⟩\n'
+        blk += f'  have htk : t < {L + 1} := by have := hm0.size.2; omega\n'
+        blk += f'  have hM : ∃ M : List (ℕ × ℕ), mFull M = true ∧ ∀ p ∈ M, chk [] rt 0 {L} t p.1 p.2 = false := by\n    interval_cases t\n'
+        for q in range(1, L + 1):
+            blk += f'    · refine ⟨{ml}, by decide +kernel, fun p hp => ?_⟩\n'
+            blk += '      simp only [List.mem_cons, List.mem_nil_iff, or_false] at hp\n'
+            blk += '      rcases hp with ' + ' | '.join(['rfl'] * len(masks)) + '\n'
+            blk += ''.join(f'      · exact proot_{q}_{j}\n' for j in range(len(masks)))
+        blk += f'  exact imp_of_live (L := {L + 1}) (Or.inl rfl) root_p (by norm_num) ir (by omega) hS hl hmin (Or.inr hM)\n'
+    else:
+        blk = ''
+        for q in range(4): blk += so + f'theorem root_{q} : chk [] rt 0 {L - 1} {q} FF 1 = false := by decide +kernel\n'
+        hi = list(range(4, L))
+        blk += so + f'theorem root_hi : okT [] rt 0 {L} {hi} = true := by decide +kernel\n'
+        blk += f'lemma iroot : Imp [] 0 {L} := imp_ts (Or.inl rfl) root_p (by norm_num) ir (fun t ht => by\n  have h := root_hi\n'
+        blk += '  simp only [okT, List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true, Bool.not_eq_true\'] at h\n'
+        blk += '  obtain ⟨' + ', '.join(f'h{q}' for q in hi) + '⟩ := h\n  interval_cases t\n'
+        cases = [f'  · exact one root_{q}' for q in range(4)] + [f'  · exact one h{q}' for q in hi]
+        blk += '\n'.join(cases) + ')\n'
+        for q in (1, 2, 3): blk += so + f'theorem proot_{q} : chk [] rt 0 {L} {q} FF 1 = false := by decide +kernel\n'
+        hi2 = list(range(4, L + 1))
+        blk += so + f'theorem proot_hi : okT [] rt 0 {L + 1} {hi2} = true := by decide +kernel\n'
+        blk += 'lemma iroot_pos {t : ℕ} {S : Finset ℕ} (ht1 : 1 ≤ t) (hS : (S : Set ℕ) ⊆ C (mz 0) (WZ [] 0))\n'
+        blk += f'    (hl : Live Z0 (mz 0) (tz 0) {L} t S) : False := by\n'
+        blk += f'  have hmin : ∀ q < {L}, ¬ Sol Z0 (mz 0) (tz 0) q (C (mz 0) (WZ [] 0)) := fun q hq => iroot q hq\n'
+        blk += f'  have hm0 : Min Z0 (mz 0) (tz 0) {L} t S := ⟨hl, fun q hq hs => hmin q hq (hs.mono le_rfl (by rintro x (hx | hx); exact hS hx; exact Or.inr hx))⟩\n'
+        blk += f'  have htk : t < {L + 1} := by have := hm0.size.2; omega\n'
+        blk += f'  have hM : ∃ M : List (ℕ × ℕ), mFull M = true ∧ ∀ p ∈ M, chk [] rt 0 {L} t p.1 p.2 = false := by\n    have h := proot_hi\n'
+        blk += '    simp only [okT, List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true, Bool.not_eq_true\'] at h\n'
+        blk += '    obtain ⟨' + ', '.join(f'h{q}' for q in hi2) + '⟩ := h\n    interval_cases t\n'
+        blk += '\n'.join([f'    · exact one proot_{q}' for q in (1, 2, 3)] + [f'    · exact one h{q}' for q in hi2]) + '\n'
+        blk += f'  exact imp_of_live (L := {L + 1}) (Or.inl rfl) root_p (by norm_num) ir (by omega) hS hl hmin (Or.inr hM)\n'
     t = t[:i0] + blk + t[i1:]
     fx = ' || '.join(f'(x {a} && x {b})' for a, b in E)
     ef = None
@@ -484,9 +524,9 @@ def probe(stmt, secs=12.0, top=14):
 
 if __name__ == '__main__':
     if sys.argv[1] == '--probe':
-        # (GEN8K_PROBE_TOP: the size looked for.  12 while the loops share the machine: graphs of 13 gates and more
-        # are handed back there, so they are better not taken at all; 14 for a sweep that runs alone.)
-        k = probe(open(sys.argv[2]).read().strip(), float(sys.argv[3]) if len(sys.argv) > 3 else 12.0, int(os.environ.get('GEN8K_PROBE_TOP', '12')))
+        # (GEN8K_PROBE_TOP: the size looked for.  13 while the loops share the machine: larger graphs are handed back
+        # there, so they are better not taken at all.)
+        k = probe(open(sys.argv[2]).read().strip(), float(sys.argv[3]) if len(sys.argv) > 3 else 12.0, int(os.environ.get('GEN8K_PROBE_TOP', '13')))
         print('PROBE', k); sys.exit(0 if k else 4)
     step, sf, out = sys.argv[1:4]; secs = float(sys.argv[4]) if len(sys.argv) > 4 else 20.0
     r = build(step, open(sf).read().strip(), secs)
