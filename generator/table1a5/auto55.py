@@ -199,6 +199,10 @@ def value7_file(step, tmpl):
     os.replace(tmp, out)
     ok, last = capped(out)
     return (out, k, last) if ok else (None, None, 'does not compile here: ' + last)
+def sent_word(s):
+    # what the send script reported: it prints "release of ..." only when the proof went out (when another team's
+    # pull request is already there it sends nothing and hands the unit back)
+    return 'SENT' if 'release of' in (s.stdout or '') or 'pushed L-' in (s.stdout or '') else 'NOT SENT'
 def hull_file(step, stmt):
     # "Relation N on K classes ... its hull modulo m" (generator/hull/genhull.py): the true side of a pair only
     d = f'{S}/desk/hull'; os.makedirs(d, exist_ok=True)
@@ -318,7 +322,7 @@ while True:
         out, why = lower_file(step, int(lo.group(1)), stmt)
         if out:
             s = subprocess.run(['bash', 'generator/submit.sh', step, out], capture_output=True, text=True, env=dict(ENV, NOCHECK='1'))
-            log('SENT', step, '|', (s.stdout + s.stderr).strip().split('\n')[-1][:200])
+            log(sent_word(s), step, '|', (s.stdout + s.stderr).strip().split('\n')[-1][:200])
             if step in held():
                 log('STOP: after sending,', step, 'is still held; look at it'); sys.exit(0)
         else:
@@ -360,7 +364,7 @@ while True:
                 ok = c.returncode == 0 and not re.search(r'\berror\b', c.stdout + c.stderr)
             if ok:
                 s = subprocess.run(['bash', 'generator/submit.sh', step, om], capture_output=True, text=True, env=dict(ENV, NOCHECK='1'))
-                log('SENT', step, '|', rr.stdout.strip()[-60:], '|', (s.stdout + s.stderr).strip().split('\n')[-1][:200])
+                log(sent_word(s), step, '|', rr.stdout.strip()[-60:], '|', (s.stdout + s.stderr).strip().split('\n')[-1][:200])
             else:
                 log('find-a-circuit row', step, ':', rr.stdout.strip()[-110:], '; handing back after 20 minutes')
     elif title.startswith('Monotone function on') and not stmt.startswith('¬'):
@@ -376,7 +380,7 @@ while True:
                 ok = c.returncode == 0 and not re.search(r'\berror\b', c.stdout + c.stderr)
             if ok:
                 s = subprocess.run(['bash', 'generator/submit.sh', step, om], capture_output=True, text=True, env=dict(ENV, NOCHECK='1'))
-                log('SENT', step, '|', rr.stdout.strip()[-60:], '|', (s.stdout + s.stderr).strip().split('\n')[-1][:200])
+                log(sent_word(s), step, '|', rr.stdout.strip()[-60:], '|', (s.stdout + s.stderr).strip().split('\n')[-1][:200])
             else:
                 log('NOT-on-a-gate row', step, ':', rr.stdout.strip()[-110:], '; handing back after 20 minutes')
     elif title.startswith(ONE8) and is8(stmt):
@@ -386,7 +390,7 @@ while True:
             out, why = eight_file(step, stmt)
             if out:
                 s = subprocess.run(['bash', 'generator/submit.sh', step, out], capture_output=True, text=True, env=dict(ENV, NOCHECK='1'))
-                log('SENT', step, '|', why, '|', (s.stdout + s.stderr).strip().split('\n')[-1][:200])
+                log(sent_word(s), step, '|', why, '|', (s.stdout + s.stderr).strip().split('\n')[-1][:200])
             else:
                 log('eight-vertex row', step, why[:160], '; handing back after 20 minutes')
     elif title.startswith(ONE8F) and is8(stmt):
@@ -411,7 +415,7 @@ while True:
             if out:
                 v = subprocess.run(['python3', 'generator/desk.py', 'value', step, str(k)], capture_output=True, text=True)
                 s = subprocess.run(['bash', 'generator/submit.sh', step, out], capture_output=True, text=True, env=dict(ENV, NOCHECK='1', BG_RELEASE='1'))
-                log('SENT', step, '| value', k, '|', why, '|', (s.stdout.strip() or s.stderr.strip()).split('\n')[-1][:200]); sent = True
+                log(sent_word(s), step, '| value', k, '|', why, '|', (s.stdout.strip() or s.stderr.strip()).split('\n')[-1][:200]); sent = True
             else:
                 # (a hard-level unit is not handed back by the general rule below: it goes back here, at once)
                 rr = subprocess.run(['python3', 'generator/desk.py', 'release', step, 'other'], capture_output=True, text=True)
@@ -428,7 +432,7 @@ while True:
             ok7, last7 = capped(out7) if r7 is not None and r7.returncode == 0 else (False, '')
             if ok7:
                 s = subprocess.run(['bash', 'generator/submit.sh', step, out7], capture_output=True, text=True, env=dict(ENV, NOCHECK='1', BG_RELEASE='1'))
-                log('SENT', step, '|', r7.stdout.strip().split('\n')[-2][-90:], '|', last7, '|', (s.stdout.strip() or s.stderr.strip()).split('\n')[-1][:200]); sent = True
+                log(sent_word(s), step, '|', r7.stdout.strip().split('\n')[-2][-90:], '|', last7, '|', (s.stdout.strip() or s.stderr.strip()).split('\n')[-1][:200]); sent = True
             else:
                 log('seven-input row', step, ':', (' / '.join(r7.stdout.strip().split('\n')[-2:]) if r7 is not None else 'timed out')[:160])
     elif title.startswith('Relation ') and 'hull modulo' in title and (d['lease'].get('terms') or {}).get('kind') == 'prove':
@@ -438,7 +442,7 @@ while True:
             out, why = hull_file(step, stmt)
             if out:
                 s = subprocess.run(['bash', 'generator/submit.sh', step, out], capture_output=True, text=True, env=dict(ENV, NOCHECK='1', BG_RELEASE='1'))
-                log('SENT', step, '|', why, '|', (s.stdout.strip() or s.stderr.strip()).split('\n')[-1][:200]); sent = True
+                log(sent_word(s), step, '|', why, '|', (s.stdout.strip() or s.stderr.strip()).split('\n')[-1][:200]); sent = True
             else:
                 log('hull row', step, ':', str(why)[:160])
     elif title.startswith('Tables ') and 'has a wire for each' in title:
@@ -448,7 +452,7 @@ while True:
             out, why = tab2_file(step, stmt)
             if out:
                 s = subprocess.run(['bash', 'generator/submit.sh', step, out], capture_output=True, text=True, env=dict(ENV, NOCHECK='1', BG_RELEASE='1'))
-                log('SENT', step, '|', why, '|', (s.stdout.strip() or s.stderr.strip()).split('\n')[-1][:200]); sent = True
+                log(sent_word(s), step, '|', why, '|', (s.stdout.strip() or s.stderr.strip()).split('\n')[-1][:200]); sent = True
             else:
                 log('two-table row', step, ':', str(why)[:160])
     elif title.startswith(('Side-five table', 'Side-six table', 'Side-seven table', 'Side-four table')):
@@ -458,14 +462,14 @@ while True:
             out, why = side5_file(step, stmt)
             if out:
                 s = subprocess.run(['bash', 'generator/submit.sh', step, out], capture_output=True, text=True, env=dict(ENV, NOCHECK='1', BG_RELEASE='1'))
-                log('SENT', step, '|', why, '|', (s.stdout + s.stderr).strip().split('\n')[-1][:200]); sent = True
+                log(sent_word(s), step, '|', why, '|', (s.stdout + s.stderr).strip().split('\n')[-1][:200]); sent = True
             else:
                 log('side-five row', step, ':', str(why)[:160])
     elif 'three ordered outputs' in title.lower():
         out, why = three_file(step, stmt)
         if out:
             s = subprocess.run(['bash', 'generator/submit.sh', step, out], capture_output=True, text=True, env=dict(ENV, NOCHECK='1', BG_RELEASE='1'))
-            log('SENT', step, '|', why, '|', (s.stdout + s.stderr).strip().split('\n')[-1][:200])
+            log(sent_word(s), step, '|', why, '|', (s.stdout + s.stderr).strip().split('\n')[-1][:200])
         elif why == 'false':
             open(f'/tmp/reason_{step}', 'w').write('statement_seems_false'); log('three-outputs row', step, ': the other side is the true one')
         else:
@@ -478,7 +482,7 @@ while True:
             if not out: out, why = six_file(step, stmt)
             if out:
                 s = subprocess.run(['bash', 'generator/submit.sh', step, out], capture_output=True, text=True, env=dict(ENV, NOCHECK='1', BG_RELEASE='1'))
-                log('SENT', step, '|', why, '|', (s.stdout + s.stderr).strip().split('\n')[-1][:200])
+                log(sent_word(s), step, '|', why, '|', (s.stdout + s.stderr).strip().split('\n')[-1][:200])
             else:
                 log('six-input row', step, why[:200], '; handing back after 20 minutes')
     elif title.startswith(SIXF):
@@ -514,7 +518,7 @@ while True:
             ok = c.returncode == 0 and not re.search(r'\berror\b', c.stdout + c.stderr)
         if ok:
             s = subprocess.run(['bash', 'generator/submit.sh', step, om], capture_output=True, text=True, env=dict(ENV, NOCHECK='1', BG_RELEASE='1'))
-            log('SENT', step, '|', msg, '|', (s.stdout + s.stderr).strip().split('\n')[-1][:160])
+            log(sent_word(s), step, '|', msg, '|', (s.stdout + s.stderr).strip().split('\n')[-1][:160])
         else:
             log('mask row', step, ':', msg, '; handing back after 20 minutes')
     elif title.startswith('One-a-side promise: the') and 'has a fan-in-two AND/OR circuit of at most' in title:
@@ -533,7 +537,7 @@ while True:
             ok = c.returncode == 0 and not re.search(r'\berror\b', c.stdout + c.stderr)
         if ok:
             s = subprocess.run(['bash', 'generator/submit.sh', step, om], capture_output=True, text=True, env=dict(ENV, NOCHECK='1', BG_RELEASE='1'))
-            log('SENT', step, '|', msg, '|', (s.stdout + s.stderr).strip().split('\n')[-1][:160])
+            log(sent_word(s), step, '|', msg, '|', (s.stdout + s.stderr).strip().split('\n')[-1][:160])
         elif rc == 1:
             open(f'/tmp/reason_{step}', 'w').write('statement_seems_false'); log('rectangular row', step, ':', msg)
         else:
@@ -557,7 +561,7 @@ while True:
                 if c.returncode != 0 or re.search(r'\berror\b', c.stdout + c.stderr): rc, msg = 3, 'the proof does not compile'
         if rc == 0:
             s = subprocess.run(['bash', 'generator/submit.sh', step, om], capture_output=True, text=True, env=dict(ENV, NOCHECK='1', BG_RELEASE='1'))
-            log('SENT', step, '|', msg, '|', (s.stdout + s.stderr).strip().split('\n')[-1][:160])
+            log(sent_word(s), step, '|', msg, '|', (s.stdout + s.stderr).strip().split('\n')[-1][:160])
         elif rc == 1:
             open(f'/tmp/reason_{step}', 'w').write('statement_seems_false'); log('two-lit row', step, ':', msg)
         else:
@@ -575,7 +579,7 @@ while True:
             c = subprocess.run(f'cd {S}/up/lean && flock /tmp/lean.lock timeout 1500 lake env lean {om}', shell=True, capture_output=True, text=True, env=ENV)
             if c.returncode == 0 and not re.search(r'\berror\b', c.stdout + c.stderr):
                 s = subprocess.run(['bash', 'generator/submit.sh', step, om], capture_output=True, text=True, env=dict(ENV, NOCHECK='1'))
-                log('SENT', step, '|', msg, '|', (s.stdout + s.stderr).strip().split('\n')[-1][:200])
+                log(sent_word(s), step, '|', msg, '|', (s.stdout + s.stderr).strip().split('\n')[-1][:200])
             else:
                 log('one-NOT row', step, ': the proof does not compile; handing back after 20 minutes')
         elif rc == 1:
@@ -598,7 +602,7 @@ while True:
             c = subprocess.run(f'cd {S}/up/lean && flock /tmp/lean.lock timeout 1500 lake env lean {om}', shell=True, capture_output=True, text=True, env=ENV)
             if c.returncode == 0 and not re.search(r'\berror\b', c.stdout + c.stderr):
                 s = subprocess.run(['bash', 'generator/submit.sh', step, om], capture_output=True, text=True, env=dict(ENV, NOCHECK='1', BG_RELEASE='1'))
-                log('SENT', step, '|', msg, '|', (s.stdout + s.stderr).strip().split('\n')[-1][:200])
+                log(sent_word(s), step, '|', msg, '|', (s.stdout + s.stderr).strip().split('\n')[-1][:200])
             else:
                 log('promise row', step, ': the proof does not compile; handing back after 20 minutes')
         elif rc == 1:
@@ -621,7 +625,7 @@ while True:
             out, why = rect_file(step, stmt)
             if out:
                 s = subprocess.run(['bash', 'generator/submit.sh', step, out], capture_output=True, text=True, env=dict(ENV, NOCHECK='1'))
-                log('SENT', step, '|', (s.stdout + s.stderr).strip().split('\n')[-1][:200])
+                log(sent_word(s), step, '|', (s.stdout + s.stderr).strip().split('\n')[-1][:200])
             else:
                 log('rectangle row', step, why[:200], '; handing back after 20 minutes')
     elif title.startswith('Rectangles:'):
