@@ -276,7 +276,9 @@ while True:
     ASK += 1
     # While the desk offers only a few units, most requests carry no filter: the new units are listed with no level,
     # so a request for solid units may never match them.
-    extra = [[], ['--kind', 'prove', '--level', 'solid'], [], ['--kind', 'prove'], []][(ASK + COPY) % 5]
+    # (no request without a filter while hard value units are on offer that our tools cannot settle: each would be
+    # kept twenty minutes, as join.txt asks for a hard unit, in one of the five places)
+    extra = [['--kind', 'prove'], ['--kind', 'prove', '--level', 'solid'], ['--kind', 'prove'], ['--kind', 'prove'], ['--kind', 'prove', '--level', 'solid']][(ASK + COPY) % 5]
     # the responder (generator/respond/auto_respond.py) touches /tmp/ask_now when the desk's list shows new rows;
     # for a short while after that the request is for solid prove steps, the kind those rows are
     if burst: extra = ['--kind', 'prove', '--level', 'solid']
