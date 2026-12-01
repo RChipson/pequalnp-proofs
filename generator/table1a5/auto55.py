@@ -199,6 +199,15 @@ def value7_file(step, tmpl):
     os.replace(tmp, out)
     ok, last = capped(out)
     return (out, k, last) if ok else (None, None, 'does not compile here: ' + last)
+def hull_file(step, stmt):
+    # "Relation N on K classes ... its hull modulo m" (generator/hull/genhull.py): the true side of a pair only
+    d = f'{S}/desk/hull'; os.makedirs(d, exist_ok=True)
+    sf = f'{d}/stmt_{step}.txt'; open(sf, 'w').write(stmt); out = f'{d}/{step.replace("-", "_")}.lean'
+    try: r = subprocess.run(['python3', 'generator/hull/genhull.py', step, sf, out], capture_output=True, text=True, timeout=120)
+    except subprocess.TimeoutExpired: return None, 'the data took too long'
+    if r.returncode != 0 or not os.path.exists(out): return None, r.stdout.strip()[-100:]
+    ok, last = capped(out, '10', '300')
+    return (out, r.stdout.strip()[-90:] + ' | ' + last) if ok else (None, 'does not compile here: ' + last)
 def tab2_file(step, stmt):
     # "Tables A and B on n inputs: one circuit of at most k gates has a wire for each" (generator/tables2/gen2t.py)
     d = f'{S}/desk/tab2'; os.makedirs(d, exist_ok=True)
@@ -417,6 +426,16 @@ while True:
                 log('SENT', step, '|', r7.stdout.strip().split('\n')[-2][-90:], '|', last7, '|', (s.stdout.strip() or s.stderr.strip()).split('\n')[-1][:200]); sent = True
             else:
                 log('seven-input row', step, ':', (' / '.join(r7.stdout.strip().split('\n')[-2:]) if r7 is not None else 'timed out')[:160])
+    elif title.startswith('Relation ') and 'hull modulo' in title and (d['lease'].get('terms') or {}).get('kind') == 'prove':
+        if str(g.get('pr_open', '0')) not in ('0', 'None'):
+            log(step, 'hull row with a pull request already waiting')
+        else:
+            out, why = hull_file(step, stmt)
+            if out:
+                s = subprocess.run(['bash', 'generator/submit.sh', step, out], capture_output=True, text=True, env=dict(ENV, NOCHECK='1', BG_RELEASE='1'))
+                log('SENT', step, '|', why, '|', (s.stdout.strip() or s.stderr.strip()).split('\n')[-1][:200]); sent = True
+            else:
+                log('hull row', step, ':', str(why)[:160])
     elif title.startswith('Tables ') and 'has a wire for each' in title:
         if str(g.get('pr_open', '0')) not in ('0', 'None'):
             log(step, 'two-table row with a pull request already waiting')
