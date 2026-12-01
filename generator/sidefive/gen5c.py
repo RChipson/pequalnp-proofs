@@ -141,7 +141,8 @@ def notsearch(n, T, k, secs=20, seed=0):
     with open(path, 'w') as f:
         f.write('p cnf %d %d\n' % (nv[0], len(cl)))
         for c in cl: f.write(' '.join(map(str, c)) + ' 0\n')
-    try: r = subprocess.run(['cadical', '-q', '-t', str(int(secs)), '--seed=%d' % seed, path], capture_output=True, text=True)
+    # (CADICAL_ARGS: extra solver options, e.g. --sat, the preset for instances expected to have a solution)
+    try: r = subprocess.run(['cadical', '-q', '-t', str(int(secs)), '--seed=%d' % seed] + os.environ.get('CADICAL_ARGS', '').split() + [path], capture_output=True, text=True)
     finally: os.unlink(path)
     if r.returncode == 20: return None
     if r.returncode != 10: return 'timeout'

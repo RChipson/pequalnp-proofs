@@ -54,11 +54,18 @@ def big(v):
 
 def circuit(T, vmax, secs=60, log=print):
     """(gates, output wire) with the fewest gates found: from vmax down while the solver finds one."""
+    # (measured on the first tables, four searches side by side: a circuit of 9 gates in 27 to 48 seconds, one of
+    # 10 gates in 105; the solver's preset for instances that have a solution halves the time)
     best = None
-    for k in range(vmax, 1, -1):
-        q = gen5c.notsearch(5, T, k, secs)
-        if isinstance(q, tuple): best = q; continue
-        break
+    keep = os.environ.get('CADICAL_ARGS'); os.environ['CADICAL_ARGS'] = '--sat'
+    try:
+        for k in range(vmax, 1, -1):
+            q = gen5c.notsearch(5, T, k, secs * 2.5 if best is None else secs * 1.5)
+            if isinstance(q, tuple): best = q; continue
+            break
+    finally:
+        if keep is None: os.environ.pop('CADICAL_ARGS', None)
+        else: os.environ['CADICAL_ARGS'] = keep
     return best
 
 def render(step, tmpl, T, gates, outw):
