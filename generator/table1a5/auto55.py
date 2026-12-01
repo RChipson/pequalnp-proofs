@@ -281,7 +281,7 @@ while True:
         log('paused by the desk:', r.stdout.strip().split('\n')[0][:160])
         time.sleep(max(30, min(until - time.time(), T_END - time.time() + 5))); continue
     if not m:
-        log('none', extra, ':', r.stdout.strip().split('\n')[0][:100])
+        log('none', extra, ':', r.stdout.strip().split('\n')[0][:600])
         # wait (20 seconds in a burst, 90 otherwise, 150 if the checker is behind), or less when the responder reports new rows
         # 'Ask again in a few minutes' when the desk says no unit is free; otherwise the usual gaps
         t_wait = time.time() + (150 if 'checker is behind' in r.stdout else 200 if 'No unit is free right now' in r.stdout else WAIT_BURST if burst else WAIT_QUIET)
