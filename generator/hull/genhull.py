@@ -8,7 +8,8 @@ give x coordinate by coordinate.  The row says hull m rel = rel, its twin says t
   exactly      for every 0/1 point outside rel an affine form a0 + a1 x1 + ... + aK xK (mod m) that is 0 on all of
                rel and not 0 at the point.  A point of the hull is 0 under every such form (the coefficients sum to
                1 and reproduce the point), so it is no point outside rel.  A few forms cover all outside points;
-               Lean checks them over all 2^K points by `decide`.
+               Lean checks them over all 2^K points by `decide`, in natural numbers modulo m (the same check in
+               ZMod 3 and ZMod 4 ran out of memory on seven classes), and a cast carries the result to ZMod m.
   not exactly  a 0/1 point outside rel and coefficients over rel that give it; Lean checks the sums.
 
 Which side is true is computed here (the span of the vectors (1, p), p in rel, in (Z/m)^(K+1), by closure); the
@@ -114,24 +115,31 @@ def build(step, stmt):
     idx = f'(∑ i : Fin {K}, if p i = true then 2 ^ (i : Nat) else 0 : Nat)'
     head = HEAD.replace('@NAME@', name)
     if not neg:
-        if k != 2 and K >= 5: return None, 'exactly, modulo 3 or 4 on five classes or more: the check by decide does not fit in the memory yet'
         fs = forms(K, k, rel, outside)
         if fs is None: return None, 'no separating forms found'
-        L = '[' + ', '.join(f'(({a[0]} : ZMod {k}), ({vecK(a[1:])} : Fin {K} → ZMod {k}))' for a in fs) + ']'
+        L = '[' + ', '.join(f'({a[0]}, ({vecK(a[1:])} : Fin {K} → ℕ))' for a in fs) + ']'
         body = head + f'''def bitk (v : Bool) : ZMod {k} := if v then 1 else 0
 
-def forms : List (ZMod {k} × (Fin {K} → ZMod {k})) := {L}
+def bitN (v : Bool) : ℕ := if v then 1 else 0
+
+theorem cast_form (a0 : ℕ) (a : Fin {K} → ℕ) (x : Fin {K} → Bool) :
+    ((a0 + ∑ i, a i * bitN (x i) : ℕ) : ZMod {k}) = (a0 : ZMod {k}) + ∑ i, (a i : ZMod {k}) * bitk (x i) := by
+  simp only [bitN, bitk]
+  push_cast
+  rfl
+
+def forms : List (ℕ × (Fin {K} → ℕ)) := {L}
 
 def inRel (p : Fin {K} → Bool) : Prop := @REL@
 
 instance : DecidablePred inRel := fun p => by unfold inRel; infer_instance
 
 set_option maxRecDepth 100000 in
-theorem on_rel : ∀ f ∈ forms, ∀ p : Fin {K} → Bool, inRel p → f.1 + ∑ i, f.2 i * bitk (p i) = 0 := by
+theorem on_rel : ∀ f ∈ forms, ∀ p : Fin {K} → Bool, inRel p → (f.1 + ∑ i, f.2 i * bitN (p i)) % {k} = 0 := by
   decide +kernel
 
 set_option maxRecDepth 100000 in
-theorem off_rel : ∀ x : Fin {K} → Bool, (∀ f ∈ forms, f.1 + ∑ i, f.2 i * bitk (x i) = 0) → inRel x := by
+theorem off_rel : ∀ x : Fin {K} → Bool, (∀ f ∈ forms, (f.1 + ∑ i, f.2 i * bitN (x i)) % {k} = 0) → inRel x := by
   decide +kernel
 
 end PEqualNP.Outside.{name}
@@ -148,9 +156,13 @@ theorem PEqualNP.Outside.{name} : @STMT@ := by
     rw [hrel]
     apply PEqualNP.Outside.{name}.off_rel
     intro f hf
-    refine PEqualNP.Outside.{name}.form_zero rel x c PEqualNP.Outside.{name}.bitk h1 (fun i => ?_) f.1 f.2 (fun p hp => ?_)
-    · simpa only [hbit] using h2 i
-    · exact PEqualNP.Outside.{name}.on_rel f hf p ((hrel p).mp hp)
+    have hz := PEqualNP.Outside.{name}.form_zero rel x c PEqualNP.Outside.{name}.bitk h1 (fun i => by simpa only [hbit] using h2 i)
+      (f.1 : ZMod {k}) (fun i => ((f.2 i : ℕ) : ZMod {k}))
+      (fun p hp => by
+        rw [← PEqualNP.Outside.{name}.cast_form]
+        exact (ZMod.natCast_eq_zero_iff _ _).mpr (Nat.dvd_of_mod_eq_zero (PEqualNP.Outside.{name}.on_rel f hf p ((hrel p).mp hp))))
+    rw [← PEqualNP.Outside.{name}.cast_form] at hz
+    exact Nat.mod_eq_zero_of_dvd ((ZMod.natCast_eq_zero_iff _ _).mp hz)
   · intro hx
     refine ⟨fun p => if p = x then 1 else 0, ?_, fun i => ?_⟩
     · simp [hx]
