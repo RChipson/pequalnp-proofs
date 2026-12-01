@@ -20,8 +20,14 @@ import itertools, re, sys
 
 PAT = re.compile(r'^(¬ \()?let rel : Finset \(Fin (\d+) → Bool\) :=\s+Finset\.univ\.filter \(fun p => \(\(∑ i : Fin \2, if p i = true then 2 \^ \(i : Nat\) else 0 : Nat\) ∈ \(\{([0-9, ]*)\} : Finset Nat\) ↔ \(([01]) : Nat\) = 1\)\)\s+let bit .*hull (\d+) rel = rel\)?$', re.S)
 
+# (second wording, posted 1 Dec 12:59: "Relation N on K classes equals / differs from the set of 0/1 points of its
+# hull modulo m": the same content with rel named last and the equation the other way round, rel = hull m rel)
+PAT2 = re.compile(r'^(¬ \()?let bit .*let rel : Finset \(Fin (\d+) → Bool\) :=\s+Finset\.univ\.filter \(fun p => \(\(∑ i : Fin \2, if p i = true then 2 \^ \(i : Nat\) else 0 : Nat\) ∈ \(\{([0-9, ]*)\} : Finset Nat\) ↔ \(([01]) : Nat\) = 1\)\)\s+rel = hull (\d+) rel\)?$', re.S)
+
+def second(stmt): return PAT.match(stmt.strip()) is None and PAT2.match(stmt.strip()) is not None
+
 def parse(stmt):
-    m = PAT.match(stmt.strip())
+    m = PAT.match(stmt.strip()) or PAT2.match(stmt.strip())
     if not m: return None
     neg = bool(m.group(1)); K = int(m.group(2)); S = set(int(x) for x in m.group(3).split(',') if x.strip()); b = int(m.group(4)); k = int(m.group(5))
     if neg != stmt.strip().endswith('rel)'): return None
@@ -131,7 +137,7 @@ theorem off_rel : ∀ x : Fin {K} → Bool, (∀ f ∈ forms, f.1 + ∑ i, f.2 i
 end PEqualNP.Outside.{name}
 
 theorem PEqualNP.Outside.{name} : @STMT@ := by
-  intro rel bit InHull hull
+  @INTRO@
   have hrel : ∀ p : Fin {K} → Bool, p ∈ rel ↔ PEqualNP.Outside.{name}.inRel p := fun p => by
     simp only [rel, Finset.mem_filter, Finset.mem_univ, true_and, PEqualNP.Outside.{name}.inRel]
   have hbit : ∀ v : Bool, bit {k} v = PEqualNP.Outside.{name}.bitk v := fun v => rfl
@@ -151,7 +157,7 @@ theorem PEqualNP.Outside.{name} : @STMT@ := by
     · simp [hx]
 '''
         rel_pred = f'({idx} ∈ ({{{", ".join(map(str, sorted(_S(stmt))))}}} : Finset Nat) ↔ ({_B(stmt)} : Nat) = 1)'
-        body = body.replace('@REL@', rel_pred).replace('@STMT@', indent(stmt))
+        body = body.replace('@REL@', rel_pred).replace('@STMT@', indent(stmt)).replace('@INTRO@', 'intro bit InHull hull rel\n  symm' if second(stmt) else 'intro rel bit InHull hull')
         return body, dict(side='exactly', K=K, k=k, rel=len(rel), forms=len(fs))
     # the opposite: a point outside rel that the coefficients give
     x0 = inhull[0]; c = sp[(1,) + tuple(x0 >> i & 1 for i in range(K))]
@@ -169,7 +175,7 @@ theorem PEqualNP.Outside.{name} : {indent(stmt)} := by
   intro h
   dsimp only at h
   have hx : PEqualNP.Outside.{name}.x0 ∈ Finset.filter (fun p : Fin {K} → Bool => ({idx} ∈ ({{{', '.join(map(str, sorted(_S(stmt))))}}} : Finset Nat) ↔ ({_B(stmt)} : Nat) = 1)) Finset.univ := by
-    rw [← h]
+    rw [{'h' if second(stmt) else '← h'}]
     refine (@Finset.mem_filter _ _ (fun x => Classical.propDecidable _) _ _).mpr ⟨Finset.mem_univ _, PEqualNP.Outside.{name}.c0, ?_, ?_⟩
     · beta_reduce
       decide +kernel
@@ -184,8 +190,8 @@ def indent(stmt):
     # the first line that starts at the left margin)
     return '(\n' + stmt.strip() + '\n)'
 
-def _S(stmt): return [int(x) for x in PAT.match(stmt.strip()).group(3).split(',') if x.strip()]
-def _B(stmt): return int(PAT.match(stmt.strip()).group(4))
+def _S(stmt): return [int(x) for x in (PAT.match(stmt.strip()) or PAT2.match(stmt.strip())).group(3).split(',') if x.strip()]
+def _B(stmt): return int((PAT.match(stmt.strip()) or PAT2.match(stmt.strip())).group(4))
 
 if __name__ == '__main__':
     step, sf, out = sys.argv[1:4]

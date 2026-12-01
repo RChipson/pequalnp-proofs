@@ -36,7 +36,7 @@ def rows():
         except Exception: pass
     try: gaps = json.load(open(LIST))['gaps']
     except Exception: return []
-    return [g for g in gaps if re.match(r'Relation \d+ on \d+ classes: the 0/1 points of its hull modulo \d+ are ', g.get('title') or '')
+    return [g for g in gaps if re.match(r'Relation \d+ on \d+ classes(: the 0/1 points of its hull modulo \d+ are | equals the set of 0/1 points of its hull modulo | differs from the set of 0/1 points of its hull modulo )', g.get('title') or '')
             and str(g.get('pr_open', '0')) in ('0', 'None') and not g.get('held_now') and g.get('offerable_now') is not False]
 
 def claim(rs):
