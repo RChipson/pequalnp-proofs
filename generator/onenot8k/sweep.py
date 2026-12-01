@@ -382,7 +382,10 @@ def build(step, stmt):
     # at most 12 GB and seven minutes: the 14-gate files that were accepted needed 5 to 11 GB and under three
     # minutes; one that needs more would only block the queue (on 28 Nov one ran 23 minutes in swap and two leases
     # ran out behind it)
-    c = subprocess.run(f'{pre}flock /tmp/lean.lock python3 generator/onenot8k/compile_capped.py {out} 12.0 420', shell=True,
+    # (graphs under 13 gates need 5 GB and half a minute: two of those side by side, on the locks the six-input and
+    # seven-input loops use; the larger ones one at a time)
+    lk = '/tmp/lean.lock' if gates >= 13 else f'/tmp/lean_six_{COPY % 2}.lock'
+    c = subprocess.run(f'{pre}flock {lk} python3 generator/onenot8k/compile_capped.py {out} 12.0 420', shell=True,
                        capture_output=True, text=True, env=ENV)
     last = (c.stdout.strip().split('\n') or [''])[-1]
     if c.returncode != 0: return None, f'{gates} gates; does not compile here: ' + c.stdout.strip()[-200:].replace('\n', ' ')
