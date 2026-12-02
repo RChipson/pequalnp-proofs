@@ -25,12 +25,19 @@ LIST = f'{S}/gaps_sweep.json'
 # VLOOP_FAM=side5: the value rows "On one active row and one active column, table T needs exactly VALUE AND/OR/NOT
 # gates of fan-in at most two" (generator/sidefive/gen5w.py) instead of the seven-input rows
 FAM5 = os.environ.get('VLOOP_FAM') == 'side5'
+# VLOOP_FAM=six: the value rows "Six-by-six table T needs exactly VALUE AND/OR/NOT gates ... on one active row and
+# column" (generator/six/gen6v.py; hard units, so the proof is made first, as for the side-five tables)
+FAM6 = os.environ.get('VLOOP_FAM') == 'six'
 TITLE = (r'On one active row and one active column, table \d+ needs exactly VALUE AND/OR/NOT gates' if FAM5
+         else r'Six-by-six table \d+ needs exactly VALUE AND/OR/NOT gates .* on one active row and column' if FAM6
          else r'The 7-input function with table \d+ has an AND/OR/NOT circuit')
-TRIED = '/tmp/vloop_tried_side5.txt' if FAM5 else '/tmp/vloop_tried.txt'
-OUT = f'{S}/val/out5' if FAM5 else f'{S}/val/out'
+TRIED = '/tmp/vloop_tried_side5.txt' if FAM5 else '/tmp/vloop_tried_six.txt' if FAM6 else '/tmp/vloop_tried.txt'
+OUT = f'{S}/val/out5' if FAM5 else f'{S}/val/out6' if FAM6 else f'{S}/val/out'
 ENV = dict(os.environ, PATH=os.path.expanduser('~/.elan/bin') + ':' + os.environ['PATH'])
-LOGF = f'/tmp/loop_value5_{COPY}.log' if FAM5 else f'/tmp/loop_value_{COPY}.log'
+LOGF = f'/tmp/loop_value5_{COPY}.log' if FAM5 else f'/tmp/loop_value6_{COPY}.log' if FAM6 else f'/tmp/loop_value_{COPY}.log'
+if FAM6:
+    sys.path.insert(0, f'{ROOT}/generator/six')
+    import gen6v
 if FAM5:
     sys.path.insert(0, f'{ROOT}/generator/sidefive')
     import gen5w
@@ -50,9 +57,15 @@ def rows():
         except Exception: pass
     try: gaps = json.load(open(LIST))['gaps']
     except Exception: return []
-    return [g for g in gaps if g.get('kind') == 'value' and re.match(TITLE, g.get('title') or '')
+    rs = [g for g in gaps if g.get('kind') == 'value' and re.match(TITLE, g.get('title') or '')
             and isinstance(g.get('value_max'), int) and g['value_max'] <= MAXV
             and str(g.get('pr_open', '0')) in ('0', 'None') and not g.get('held_now')]      # (the desk says whether it hands a row out)
+    if FAM6:
+        # the rows without a bound on NOT gates first, then the smaller bounds; copies start at different rows
+        rs = [g for g in rs if g.get('offerable_now') is not False]
+        rs.sort(key=lambda g: ('with at most' in g['title'], g['value_max'], g['id']))
+        rs = rs[COPY::max(1, int(os.environ.get('VLOOP_COPIES', '1')))] or rs
+    return rs
 
 def claim(rs):
     with open(TRIED, 'a+') as f:
@@ -144,7 +157,7 @@ def offer(step, tmpl, out, k, facts, last, leased=False):
     return 'sent'
 
 end = time.time() + 60 * MIN
-log('value loop copy', COPY, 'for', MIN, 'minutes; rows with a bound of at most', MAXV, '| side-five tables' if FAM5 else '')
+log('value loop copy', COPY, 'for', MIN, 'minutes; rows with a bound of at most', MAXV, '| side-five tables' if FAM5 else '| six-by-six tables' if FAM6 else '')
 dry = False; sent = 0; pending = []; notopen_until = 0; notopen_log = 0; hold_log = 0; cool = {}; LIMIT = int(os.environ.get('VLOOP_N', '100000'))     # VLOOP_N: stop after this many sends (a first trial)
 while time.time() < end and not os.path.exists('/tmp/vloop_stop') and sent < LIMIT:
     # proofs the desk asked to bring back later (another agent held the unit)
@@ -169,7 +182,7 @@ while time.time() < end and not os.path.exists('/tmp/vloop_stop') and sent < LIM
     # The side-five value units are hard units: join.txt asks to give a hard unit at least twenty minutes before it
     # is handed back, so a unit taken first and not settled would fill one of the five places for that long.  For
     # this family the proof is made first and the unit is asked for with it (next --proof-of).
-    if FAM5: takefirst = False
+    if FAM5 or FAM6: takefirst = False
     # (when the unit is taken first, the desk's answer says whether it is free and whether a pull request waits, and
     # the send script asks GitHub once more before anything goes out: the search here, 25 a minute for all loops
     # together, is kept for the proof-first order)
@@ -206,7 +219,11 @@ while time.time() < end and not os.path.exists('/tmp/vloop_stop') and sent < LIM
     # (rows with a loose bound from the hub, 13 and more, have sizes of about 12: only the quick chain is tried there)
     os.environ['GEN7V_SIX'] = '1' if g['value_max'] <= 12 else '0'
     try:
-        if FAM5:
+        if FAM6:
+            t6, v6, f6 = gen6v.build(step, tmpl, g['value_max'], f'{S}/val/work6', log=lambda *a: msgs.append(' '.join(str(x) for x in a)))
+            r = (t6, dict(f6, k=v6)) if t6 is not None else None
+            if t6 is None: msgs.append(str(f6))
+        elif FAM5:
             code5, r5 = gen5w.build(step, tmpl, g['value_max'], int(os.environ.get('GEN5W_SECS', '60')), msgs.append)
             r = r5 if code5 == 0 else None
             if code5: msgs.append(str(r5))
@@ -220,7 +237,9 @@ while time.time() < end and not os.path.exists('/tmp/vloop_stop') and sent < LIM
     if facts.get('compiled'):
         last = facts['compiled']        # (the stronger route compiles its file itself: the compile decides which restriction works)
     else:
-        c = subprocess.run(f'flock /tmp/lean_six_{COPY % 2}.lock python3 generator/onenot8k/compile_capped.py {out} 12.5 300', shell=True, capture_output=True, text=True, env=ENV)
+        # (the six-by-six files: the checker's own limits are about 6.5 GB and twenty minutes)
+        lim = '6.4 1100' if FAM6 else '12.5 300'
+        c = subprocess.run(f'flock /tmp/lean_six_{COPY % 2}.lock python3 generator/onenot8k/compile_capped.py {out} {lim}', shell=True, capture_output=True, text=True, env=ENV)
         last = (c.stdout.strip().split('\n') or [''])[-1]
         if c.returncode != 0: back('no compile'); log('does not compile here', step, '| k', k, '|', last[-120:]); continue
     r2 = offer(step, tmpl, out, k, facts, last, leased)
