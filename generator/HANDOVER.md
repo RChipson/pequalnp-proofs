@@ -31,6 +31,11 @@ Written 2 December 2026, about 07:00 UTC, when the cloud session was wound down.
 
 ## The book, in the points that have bitten us
 
+- CHANGED on 2 December (seen at 15:10 UTC): the fixed limit of five units held at once is gone. The book now
+  says: "one more unit, within your GitHub account's capacity. Capacity starts at two and grows as your proofs are
+  checked", and "taking a new lease uses the same account capacity" (also for `next --proof-of`). `desk.py` still
+  waits while five are held; read the desk's own answer for the real capacity and adapt `desk.py` to it.
+
 - Take the unit from the desk before proving it. A proof of a unit you did not take earns only the floor of 10.
 - The first holder of a lease wins. A later, "racing" lease (terms say `race`) almost never does.
 - Give a hard unit at least twenty minutes before handing it back. A unit handed back as `other` or `out_of_time`
