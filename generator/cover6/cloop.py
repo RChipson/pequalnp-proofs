@@ -35,7 +35,7 @@ def rows():
         except Exception: pass
     try: gaps = json.load(open(LIST))['gaps']
     except Exception: return []
-    return [g for g in gaps if (g.get('title') or '').startswith('Six-bit table with low word ') and 'exact cover by at most' in (g.get('title') or '')
+    return [g for g in gaps if (g.get('title') or '').startswith('Six-bit table with low word ') and ('exact cover by at most' in (g.get('title') or '') or 'is the union of at most' in (g.get('title') or ''))
             and str(g.get('pr_open', '0')) in ('0', 'None') and not g.get('held_now') and g.get('offerable_now') is not False]
 
 def claim(rs):
