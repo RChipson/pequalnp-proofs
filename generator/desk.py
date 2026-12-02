@@ -86,7 +86,9 @@ def main():
         assert not (v and want), 'give --unit or --proof-of, not both'
         if want: q += f'&gap={want}'
         # a pause or a rate limit from the desk is respected by every caller: nothing is asked until it is over
-        PAUSE = '/tmp/desk_paused_until'
+        # (an "ask again in N" answer is about the kind that was asked for; the desk itself points to other filters in
+        # that answer.  So a request for refute units keeps its own time and is not held back by the prove one.)
+        PAUSE = '/tmp/desk_paused_until' + ('_refute' if opt('--kind', r'[a-z]{1,10}') == 'refute' else '')
         # A rate limit (429) stops every request.  An "ask again in N" answer to a request for a new step does not
         # stop a finished proof from being brought back: the desk says so in that same answer ("a finished proof
         # can still be sent with &have=proof").

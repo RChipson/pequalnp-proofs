@@ -20,7 +20,7 @@ def refresher():
                 json.load(open(LIST+'.s2')); os.replace(LIST+'.s2',LIST)
             tw=pre.twins()
             un=[(num,t,stmt) for num,t,stmt,row in tw if (row is None or row.get('stub')) and os.path.exists(f'{pre.PRE}/{t.replace("-","_")}.lean.ok')]
-            op=[(num,t,stmt) for num,t,stmt,row in tw if row is not None and row.get('statement') and row.get('offerable_now') and not row.get('held_now')
+            op=[(num,t,stmt) for num,t,stmt,row in tw if row is not None and row.get('statement') and row.get('offerable_now') is not False and not row.get('held_now')
                 and str(row.get('pr_open','0')) in ('0','None') and row['statement'].strip()==stmt.strip() and os.path.exists(f'{pre.PRE}/{t.replace("-","_")}.lean.ok')]
             with lock: state['un']=un; state['op']=op; state['t']=time.time()
         except Exception as e: pass
