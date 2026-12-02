@@ -79,6 +79,112 @@ def fooling(T, need):
         m = set(l for l in sv.get_model() if 0 < l <= len(on))
     return [x for x in on if idx[x] in m][:need]
 
+# The opposite rows the plain certificate misses: weights 0, 1 or 2 on the true points such that every subcube inside
+# the table carries at most 2 and the total exceeds 2k (found by a SAT search); then k subcubes cannot cover them.
+def primes(T):
+    on={x for x in range(64) if T>>x&1}; imps=[]
+    for cube in itertools.product((0,1,2),repeat=6):
+        ps=points(cube)
+        if all(p in on for p in ps): imps.append(frozenset(ps))
+    return on,[s for s in imps if not any(s<s2 for s2 in imps)]
+def weights(T,k,M=2):
+    from pysat.solvers import Cadical153
+    from pysat.card import CardEnc
+    on,pr=primes(T); on=sorted(on); var={}; n=0
+    for x in on:
+        for j in range(M): n+=1; var[(x,j)]=n
+    cl=[[-var[(x,j+1)],var[(x,j)]] for x in on for j in range(M-1)]; top=n
+    for s in pr:
+        lits=[var[(x,j)] for x in s for j in range(M)]
+        if len(lits)>M:
+            e=CardEnc.atmost(lits=lits,bound=M,top_id=top); top=max(top,e.nv); cl+=e.clauses
+    e=CardEnc.atleast(lits=list(var.values()),bound=M*k+1,top_id=top); cl+=e.clauses
+    with Cadical153(bootstrap_with=cl) as sv:
+        if not sv.solve(): return None
+        m=set(l for l in sv.get_model() if l>0)
+    return {x:sum(1 for j in range(M) if var[(x,j)] in m) for x in on}
+
+def num(v): return f'(({v % 4294967296} : Nat) + ({v // 4294967296} : Nat) * 4294967296)'
+def build_weighted(step, stmt):
+    inner=stmt.strip()
+    if not (inner.startswith('¬ (') and inner.endswith(')')): return None,'not a row of this family'
+    pr=parse(inner[3:-1])
+    if pr is None: return None,'not a row of this family'
+    k,T=pr
+    if cover(T,k) is not None: return None,'a cover exists'
+    w=weights(T,k,2)
+    if w is None: return None,'no half weights'
+    M1=sum(1<<x for x,v in w.items() if v>=1); M2=sum(1<<x for x,v in w.items() if v>=2)
+    name=step.replace('-','_'); NS='PEqualNP.Outside.'+name; TT=num(T)
+    CODE='(∑ i : Fin 6, if x i then 2 ^ (i : Nat) else 0)'
+    FIT='(∀ i : Fin 6, cube i = (2 : Fin 3) ∨ cube i = (if x i then 1 else 0))'
+    FITC=lambda a: '(∀ i : Fin 6, (Fin.cons (%d : Fin 3) rest : Fin 6 → Fin 3) i = (2 : Fin 3) ∨ (Fin.cons (%d : Fin 3) rest : Fin 6 → Fin 3) i = (if x i then 1 else 0))' % (a,a)
+    text=f"""import PEqualNP.Defs
+
+/-! {step}.  Each true point of the table gets a weight 0, 1 or 2 (two bit masks below).  Every subcube that lies
+inside the table carries total weight at most 2, and the weights add up to more than 2 * {k}; so no {k} subcubes
+inside the table can cover every weighted point. -/
+
+namespace {NS}
+
+def w (x : Fin 6 → Bool) : ℕ :=
+  (if Nat.testBit {num(M1)} {CODE} = true then 1 else 0) +
+  (if Nat.testBit {num(M2)} {CODE} = true then 1 else 0)
+
+set_option maxRecDepth 100000 in
+theorem w_total : {2*k+1} ≤ ∑ x : Fin 6 → Bool, w x := by
+  decide +kernel
+
+set_option maxRecDepth 100000 in
+theorem w_on : ∀ x : Fin 6 → Bool, 0 < w x → Nat.testBit {TT} {CODE} = true := by
+  decide +kernel
+
+"""+''.join(f"""set_option maxRecDepth 100000 in
+theorem w_cube_{a} : ∀ rest : Fin 5 → Fin 3,
+    (∀ x : Fin 6 → Bool, {FITC(a)} → Nat.testBit {TT} {CODE} = true) →
+    (∑ x : Fin 6 → Bool, if {FITC(a)} then w x else 0) ≤ 2 := by
+  decide +kernel
+
+""" for a in range(3))+f"""theorem w_cube : ∀ cube : Fin 6 → Fin 3,
+    (∀ x : Fin 6 → Bool, {FIT} → Nat.testBit {TT} {CODE} = true) →
+    (∑ x : Fin 6 → Bool, if {FIT} then w x else 0) ≤ 2 := by
+  intro cube
+  obtain ⟨a, rest, rfl⟩ : ∃ (a : Fin 3) (rest : Fin 5 → Fin 3), cube = Fin.cons a rest :=
+    ⟨cube 0, Fin.tail cube, (Fin.cons_self_tail cube).symm⟩
+  fin_cases a
+  · exact w_cube_0 rest
+  · exact w_cube_1 rest
+  · exact w_cube_2 rest
+
+end {NS}
+
+theorem {NS} : (
+{inner}
+) := by
+  intro h
+  obtain ⟨cover, hcard, hcov⟩ := h
+  have hin : ∀ cube ∈ cover, ∀ x : Fin 6 → Bool, {FIT} → Nat.testBit {TT} {CODE} = true :=
+    fun cube hc x hx => (hcov x).mpr ⟨cube, hc, hx⟩
+  have h1 : ∀ x : Fin 6 → Bool, {NS}.w x ≤ ∑ cube ∈ cover, (if {FIT} then {NS}.w x else 0) := by
+    intro x
+    by_cases hw : {NS}.w x = 0
+    · rw [hw]
+      exact Nat.zero_le _
+    · obtain ⟨c0, hc, hx⟩ := (hcov x).mp ({NS}.w_on x (Nat.pos_of_ne_zero hw))
+      have e : {NS}.w x = (fun cube : Fin 6 → Fin 3 => if {FIT} then {NS}.w x else 0) c0 := (ite_eq_left hx).symm
+      exact e.le.trans (Finset.single_le_sum (f := fun cube : Fin 6 → Fin 3 => if {FIT} then {NS}.w x else 0)
+        (fun _ _ => Nat.zero_le _) hc)
+  have h2 : ∑ x : Fin 6 → Bool, {NS}.w x ≤ ∑ x : Fin 6 → Bool, ∑ cube ∈ cover, (if {FIT} then {NS}.w x else 0) :=
+    Finset.sum_le_sum (fun x _ => h1 x)
+  rw [Finset.sum_comm] at h2
+  have h3 : ∑ cube ∈ cover, ∑ x : Fin 6 → Bool, (if {FIT} then {NS}.w x else 0) ≤ ∑ cube ∈ cover, 2 :=
+    Finset.sum_le_sum (fun cube hc => {NS}.w_cube cube (hin cube hc))
+  rw [Finset.sum_const, smul_eq_mul] at h3
+  have h4 := {NS}.w_total
+  omega
+"""
+    return text, dict(k=k, side='no cover', weights=sum(w.values()))
+
 def build_not(step, stmt):
     """The opposite row, ¬ (... cover.card ≤ k ...): k + 1 true points no two of which fit in one subcube inside the
     table (found by a SAT search), so that every cover needs more than k subcubes.  (text, facts) or (None, why)."""
@@ -89,7 +195,10 @@ def build_not(step, stmt):
     k, T = pr
     if cover(T, k) is not None: return None, 'a cover of at most %d subcubes exists (this side is false)' % k
     Sx = fooling(T, k + 1)
-    if Sx is None: return None, 'no %d points that pairwise exclude a common subcube: this certificate does not apply' % (k + 1)
+    if Sx is None:
+        text, facts = build_weighted(step, stmt)
+        if text is not None: return text, facts
+        return None, 'no %d points that pairwise exclude a common subcube, and no weights either: these certificates do not apply' % (k + 1)
     name = step.replace('-', '_'); NS = 'PEqualNP.Outside.' + name
     vec = lambda x: '![' + ', '.join('true' if x >> i & 1 else 'false' for i in range(6)) + ']'
     TT = f'(({T % 4294967296} : Nat) + ({T // 4294967296} : Nat) * 4294967296)'
