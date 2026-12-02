@@ -138,7 +138,7 @@ def head_text(name, T, cap, nt=True):
     out += A + 'def rows2P : List (Fin 6 × Fin 6) := [' + ','.join('(%d,%d)' % c for c in rows) + ']\n' + B + R
     return out
 
-def plan_text(name, T, cap, thr, logfile, nt=True):
+def plan_text(name, T, cap, thr, logfile, top, nt=True):
     """A Lean file that times, in the kernel, the engine's search on every root with cap gates, and expands a root
     that takes longer than thr milliseconds (and so on below it).  The plan of the checks is written to logfile."""
     A, B, R, C, D = split_engine(); P, rows, consts = data(T)
@@ -195,117 +195,134 @@ def evalB (s : String) : TermElabM (Bool × Nat) := do
   | .error _ => throwError "the kernel could not evaluate the term"
 
 open Lean Elab Meta Term in
-def wordsOf (s : String) : TermElabM (List Nat) := do
+partial def listList? (env : Environment) (e : Expr) : Option (List (List Nat)) :=
+  match Kernel.whnf env {} e with
+  | .ok v =>
+    if v.isAppOfArity ``List.nil 1 then some []
+    else if v.isAppOfArity ``List.cons 3 then
+      match natList? env (v.getArg! 1), listList? env (v.getArg! 2) with
+      | some a, some t => some (a :: t)
+      | _, _ => none
+    else none
+  | .error _ => none
+
+open Lean Elab Meta Term in
+def listsOf (s : String) : TermElabM (List (List Nat)) := do
   let env ← getEnv
   let stx ← match Parser.runParserCategory env `term s with
     | .ok x => pure x
     | .error e => throwError e
   let e ← instantiateMVars (← elabTerm stx none)
-  match natList? env e with
+  match listList? env e with
   | some l => pure l
-  | none => throwError "the kernel could not list the words"
+  | none => throwError "the kernel could not list the lists"
 
-/-- the length of a list, by asking where it becomes empty: doubling, then halving -/
-open Lean Elab Meta Term in
-def lenOf (expr : String) : TermElabM (Nat × Nat) := do
-  let (e0, b0) ← evalB s!"(({expr}).drop 0).isEmpty"
-  if e0 then return (0, b0)
-  let mut hi := 1
-  repeat
-    let (e, _) ← evalB s!"(({expr}).drop {hi}).isEmpty"
-    if e then break
-    hi := hi * 2
-  let mut lo := hi / 2      -- not empty after dropping lo (or lo = 0), empty after dropping hi
-  while lo + 1 < hi do
-    let mid := (lo + hi) / 2
-    let (e, _) ← evalB s!"(({expr}).drop {mid}).isEmpty"
-    if e then hi := mid else lo := mid
-  return (hi, b0)
+def lit (l : List Nat) : String := "[" ++ ", ".intercalate (l.map toString) ++ "]"
 
 /-- where the search says yes: follow it down to the goal, writing each list of words on the way; the number of
 gates used below this list -/
 open Lean Elab Meta Term in
-partial def descend (h : IO.FS.Handle) (cap : Nat) (expr : String) : TermElabM (Option Nat) := do
-  let (n, _) ← lenOf expr
-  for i in [0:n] do
-    let item := s!"((({expr}).drop {i}).take 1)"
-    let (isg, _) ← evalB s!"{item}.all (fun ws => (ws == [M60]))"
-    let (ok, _) ← if isg then pure (true, 0) else evalB s!"{item}.all (fun l => nopt {cap} l)"
-    if ok then
-      let ws ← wordsOf s!"(({expr}).getD {i} [])"
-      h.putStrLn s!"WIT {cap} {ws}"
-      h.flush
-      if isg then return some 0
-      if cap < 2 then return some 1
-      match ← descend h (cap - 1) s!"(expand {cap - 1} {item})" with
-      | some g => return some (g + 1)
-      | none => return none
-  return none
-
-/-- one list: every item timed; a circuit read off if the search succeeds on one (its size is returned); else the
-heavy items expanded in the same way -/
-open Lean Elab Meta Term in
-partial def planK (h : IO.FS.Handle) (cap : Nat) (path : String) (expr : String) (thr : Nat) : TermElabM (Option Nat) := do
-  let (n, base) ← lenOf expr
-  h.putStrLn s!"LIST {path} {cap} {n} {base}"
+partial def descendL (h : IO.FS.Handle) (goal cap : Nat) (ws : List Nat) : TermElabM (Option Nat) := do
+  h.putStrLn s!"WIT {cap} {ws}"
   h.flush
-  let mut heavy : List Nat := []
-  for i in [0:n] do
-    let item := s!"((({expr}).drop {i}).take 1)"
-    let (ok, ms) ← evalB s!"{item}.all (fun l => !nopt {cap} l)"
-    h.putStrLn s!"ITEM {path} {i} {ms - base} {!ok} false"
-    h.flush
-    if !ok then
-      h.putStrLn s!"FOUND {path} {i}"
-      match ← descend h cap item with
-      | some g => return some g
-      | none => throwError "the search says a circuit exists but the descent found none"
-    if ms - base > thr && cap ≥ 2 then heavy := heavy ++ [i]
-  for i in heavy do
-    let item := s!"((({expr}).drop {i}).take 1)"
-    let (ng, _) ← evalB s!"{item}.all (fun ws => !(ws == [M60]))"
-    if ng then
-      match ← planK h (cap - 1) s!"{path}.{i}" s!"(expand {cap - 1} {item})" thr with
-      | some g => return some g
+  if ws == [goal] then return some 0
+  if cap < 2 then return some 1
+  let kids ← listsOf s!"(expand {cap - 1} [{lit ws}])"
+  for kid in kids do
+    let ok ← if kid == [goal] then pure true else (do
+      let (b, _) ← evalB s!"nopt {cap - 1} {lit kid}"
+      pure b)
+    if ok then
+      match ← descendL h goal (cap - 1) kid with
+      | some g => return some (g + 1)
       | none => pure ()
   return none
+
+/-- one list: every item timed (in the given order); a circuit read off if the search succeeds on one (its size is
+returned); else the heavy items expanded in the same way -/
+open Lean Elab Meta Term in
+partial def planL (h : IO.FS.Handle) (goal cap : Nat) (path : String) (lists : Array (List Nat)) (order : Array Nat)
+    (thr : Nat) : TermElabM (Option Nat × Array Nat) := do
+  h.putStrLn s!"LIST {path} {cap} {lists.size} 0"
+  h.flush
+  let mut times : Array Nat := Array.replicate lists.size 0
+  let mut heavy : Array Nat := #[]
+  for i in order do
+    let l := lists[i]!
+    let (ok, ms) ← evalB s!"nopt {cap} {lit l}"
+    h.putStrLn s!"ITEM {path} {i} {ms} {ok} false"
+    h.flush
+    times := times.set! i ms
+    if ok then
+      h.putStrLn s!"FOUND {path} {i}"
+      match ← descendL h goal cap l with
+      | some g => return (some g, times)
+      | none => throwError "the search says a circuit exists but the descent found none"
+    if ms > thr && cap ≥ 2 && l != [goal] then heavy := heavy.push i
+  for i in heavy do
+    let kids ← listsOf s!"(expand {cap - 1} [{lit lists[i]!}])"
+    let ka := kids.toArray
+    let (r, _) ← planL h goal (cap - 1) s!"{path}.{i}" ka (Array.range ka.size) thr
+    if r.isSome then return (r, times)
+  return (none, times)
 
 set_option maxHeartbeats 0 in
 open Lean Elab Meta Term in
 #eval show TermElabM Unit from do
   let h ← IO.FS.Handle.mk "%s" .write
+  let gl ← listsOf "[[M60]]"
+  let goal := (gl.headD []).headD 0
   let mut c := %d
+  let mut prev : List (List Nat × Nat) := []
   repeat
     h.putStrLn s!"ROUND {c}"
     h.flush
-    match ← planK h c "R" s!"(ROOTSC {c})" %d with
+    let roots := (← listsOf s!"(ROOTSC {c})").toArray
+    -- the sets that were hardest to refute one gate lower come first, then the larger sets
+    let key := fun (i : Nat) => ((prev.lookup roots[i]!).getD 0, (roots[i]!).length)
+    let order := (Array.range roots.size).qsort (fun a b =>
+      (key a).1 > (key b).1 || ((key a).1 == (key b).1 && (key a).2 > (key b).2))
+    let (r, times) ← planL h goal c "R" roots order %d
+    match r with
     | some g =>
       h.putStrLn s!"SIZE {g}"
-      if g < 3 then
-        h.putStrLn "STOPPED"
-        break
-      c := g - 1
-    | none =>
       h.putStrLn "DONE"
       break
+    | none =>
+      h.putStrLn s!"ROUNDOK {c}"
+      if c ≥ %d then
+        h.putStrLn "STOPPED"
+        break
+      prev := (List.range roots.size).map (fun i => (roots[i]!, times[i]!))
+      c := c + 1
   h.flush
 end PEqualNP.Outside.%s
-''' % (logfile, cap, thr, name)
+''' % (logfile, cap, thr, top, name)
 
 def read_plan(text):
-    """(plan of the last round, its cap, chain of the last circuit found, done?) from the planner's log."""
-    plan = {}; cap = None; chain = []; cur = []; done = False
+    """From the planner's log: (plan of the last round the search failed on, its cap, the chain of the circuit found
+    one round later, the size of that circuit, state) with state 'done', 'first' (a circuit already in the first
+    round), 'none' (no circuit up to the top) or 'cut' (the run did not finish)."""
+    rounds = {}; ok = set(); cap = None; cur = []; chain = []; size = None; state = 'cut'; first = None
     for line in text.split('\n'):
         w = line.split()
-        if w[:1] == ['ROUND']: plan = {}; cap = int(w[1]); cur = []
-        elif w[:1] == ['LIST']: plan[w[1]] = dict(cap=int(w[2]), n=int(w[3]), items=[])
-        elif w[:1] == ['ITEM']: plan[w[1]]['items'].append((int(w[3]), w[4] == 'true', w[5] == 'true'))
+        if w[:1] == ['ROUND']:
+            cap = int(w[1]); rounds[cap] = {}; cur = []
+            if first is None: first = cap
+        elif w[:1] == ['LIST']: rounds[cap][w[1]] = dict(cap=int(w[2]), n=int(w[3]), byi={})
+        elif w[:1] == ['ITEM']: rounds[cap][w[1]]['byi'][int(w[2])] = (int(w[3]), w[4] == 'true', w[5] == 'true')
+        elif w[:1] == ['ROUNDOK']: ok.add(int(w[1]))
         elif w[:1] == ['WIT']: cur.append((int(w[1]), [int(x) for x in re.findall(r'\d+', line.split(None, 2)[2])]))
-        elif w[:1] == ['SIZE']: chain = cur; cur = []
-        elif w[:1] == ['DONE']: done = True
-    if done:
-        for p, node in plan.items(): assert len(node['items']) == node['n'], ('the plan is not complete at', p)
-    return plan, cap, chain, done
+        elif w[:1] == ['SIZE']: chain = cur; size = int(w[1])
+        elif w[:1] == ['DONE']: state = 'done'
+        elif w[:1] == ['STOPPED']: state = 'none'
+    if state != 'done': return None, cap, [], None, state
+    if cap == first or (cap - 1) not in ok: return None, cap, chain, size, 'first'
+    plan = rounds[cap - 1]
+    for p, node in plan.items():
+        assert sorted(node['byi']) == list(range(node['n'])), ('the plan is not complete at', p)
+        node['items'] = [node['byi'][i] for i in range(node['n'])]
+    return plan, cap - 1, chain, size, 'done'
 
 def emit(plan, path, expr, out, counter, budget, maxchunk=40):
     """The kernel checks for one list of the plan (the lemmas go to out); the name of the lemma for the whole list."""
@@ -415,31 +432,73 @@ def lean_run(path, secs):
     except subprocess.TimeoutExpired: return 'timeout'
     return (r.stdout + r.stderr)[-600:]
 
-def build(step, tmpl, vmax, work, log=print, thr=3000, budget=5000, plan_secs=3000):
+def build(step, tmpl, vmax, work, log=print, thr=3000, budget=5000, plan_secs=3300, start=9):
     """(text, V, facts) for a value unit of the family, or (None, None, why)."""
+    import json
     m = re.search(r'Nat\.testBit (\d+) \(6 \* i\.val \+ j\.val\)', tmpl)
     if not m or '@@VALUE@@' not in tmpl or 'ReadsBack 12 C' not in tmpl: return None, None, 'not a row of this family'
     T = int(m.group(1)); mn = re.search(r'notCount C ≤ (\d+)', tmpl); maxnot = int(mn.group(1)) if mn else None
     ones, zeros = cells_of(T)
     if not ones or not zeros: return None, None, 'a constant table'
-    os.makedirs(work, exist_ok=True); name0 = 'V_plan_' + step.replace('-', '_')
-    # one run of the engine: from the hub's bound down, a circuit read off at each size the search still reaches,
-    # until it reaches none; that last round is the plan of the checks
+    os.makedirs(work, exist_ok=True); name0 = 'V_plan_' + step.replace('-', '_'); t0 = time.time()
+    # One run of the engine, from a low cap upward: at each cap the search on every root is timed (heavy roots are
+    # expanded); the first cap at which it succeeds gives the circuit, and the round before it is the plan of the
+    # checks.  Finding the circuit that way can take long, so a SAT search for a circuit of exactly c + 1 gates
+    # starts as soon as cap c has failed; whichever answers first is used.
+    c0 = min(start, vmax - 1); env = dict(os.environ, PATH=os.path.expanduser('~/.elan/bin') + ':' + os.environ['PATH'])
     lf = f'{work}/{name0}.log'; pf = f'{work}/{name0}.lean'
-    open(pf, 'w').write(plan_text(name0, T, vmax, thr, lf)); t0 = time.time()
-    if os.path.exists(lf): os.remove(lf)
-    tail = lean_run(pf, plan_secs)
-    if not os.path.exists(lf): return None, None, 'the plan run wrote nothing: ' + str(tail)[-200:]
-    plan, cap, chain, done = read_plan(open(lf).read())
-    if not done: return None, None, 'the plan run did not finish (%s) at cap %s' % ('timeout' if tail == 'timeout' else str(tail)[-120:], cap)
-    if not chain: return None, None, 'no circuit of at most %d gates according to the search' % vmax
-    gates, outw = circuit_from_chain(T, chain); V = len(gates); nots = sum(1 for g in gates if g[0] == 'not')
-    if V != cap + 1: return None, None, 'the last circuit has %d gates but the last round was at %d' % (V, cap)
+    for attempt in range(3):
+        open(pf, 'w').write(plan_text(name0, T, c0, thr, lf, vmax))
+        if os.path.exists(lf): os.remove(lf)
+        lean = subprocess.Popen(['lake', 'env', 'lean', pf], cwd='/home/user/pequalnp-proofs/lean', stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
+        sat = None; satk = None; satf = None; gates = None; txt = ''; t1 = time.time()
+        try:
+            while True:
+                time.sleep(4)
+                txt = open(lf).read() if os.path.exists(lf) else ''
+                oks = [int(x) for x in re.findall(r'^ROUNDOK (\d+)$', txt, re.M)]
+                if oks and satk != max(oks) + 1 and not os.environ.get('GEN6V_NOSAT'):
+                    if sat is not None and sat.poll() is None: sat.kill()
+                    satk = max(oks) + 1; satf = f'{work}/{name0}.sat{satk}'
+                    if os.path.exists(satf): os.remove(satf)
+                    sat = subprocess.Popen([sys.executable, os.path.abspath(__file__), 'witness', str(T), str(satk), 'x' if maxnot is None else str(maxnot), satf],
+                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=dict(os.environ, CADICAL_ARGS='--sat'))
+                if satf and os.path.exists(satf) and satk == (max(oks) + 1 if oks else None):
+                    try: q = json.load(open(satf))
+                    except Exception: q = None
+                    if q and q.get('gates'):
+                        gates = [tuple(g) for g in q['gates']]; log('a circuit of', satk, 'gates by SAT after', int(time.time() - t0), 's'); break
+                if lean.poll() is not None or 'DONE' in txt or 'STOPPED' in txt: break
+                if time.time() - t1 > plan_secs: break
+        finally:
+            for pr in (lean, sat):
+                if pr is not None and pr.poll() is None: pr.kill()
+        txt = open(lf).read() if os.path.exists(lf) else ''
+        if gates is not None:
+            # the plan is the last round that failed; the circuit comes from SAT
+            txt2 = txt[:txt.index('ROUNDOK %d' % (satk - 1)) + len('ROUNDOK %d' % (satk - 1))] + '\nROUND %d\nSIZE %d\nDONE\n' % (satk, satk)
+            plan, cap, chain, size, state = read_plan(txt2); break
+        plan, cap, chain, size, state = read_plan(txt)
+        if state == 'first' and size and size >= 4: c0 = max(2, size - 3); continue
+        break
+    if state == 'cut': return None, None, 'the plan run did not finish in %d s (cap %s)' % (int(time.time() - t0), cap)
+    if state == 'none': return None, None, 'no circuit of at most %d gates according to the search' % vmax
+    if state != 'done' or (gates is None and not chain): return None, None, 'no usable plan (%s)' % state
+    if gates is None: gates, outw = circuit_from_chain(T, chain)
+    V = len(gates); outw = 11 + V; nots = sum(1 for g in gates if g[0] == 'not')
+    if V != cap + 1: return None, None, 'the circuit has %d gates but the last failed cap was %d' % (V, cap)
     if maxnot is not None and nots > maxnot: return None, None, 'the circuit of %d gates has %d NOT gates, the unit allows %d' % (V, nots, maxnot)
     log('value', V, '(%d NOT)' % nots, '| plan of', sum(len(n['items']) for n in plan.values()), 'items in', int(time.time() - t0), 's')
     name = step.replace('L-', 'V_').replace('-', '_') + '__k%d' % V
     text = render(name, T, V, plan, gates, outw, tmpl.replace('@@VALUE@@', str(V)), budget)
     return text, V, dict(T=T, value=V, nots=nots, checks=text.count('decide +kernel'), bytes=len(text), plan_s=int(time.time() - t0))
+
+if __name__ == '__main__' and sys.argv[1:2] == ['witness']:
+    import json
+    T, k, mn, outf = int(sys.argv[2]), int(sys.argv[3]), (None if sys.argv[4] == 'x' else int(sys.argv[4])), sys.argv[5]
+    q = witness(T, k, mn, 3000)
+    json.dump(dict(gates=[list(g) for g in q[0]]) if isinstance(q, tuple) else dict(gates=None, why=str(q)), open(outf + '.tmp', 'w')); os.replace(outf + '.tmp', outf)
+    sys.exit(0)
 
 if __name__ == '__main__' and sys.argv[1:2] == ['build']:
     import json
