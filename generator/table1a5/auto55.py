@@ -234,6 +234,10 @@ def cover_file(step, stmt):
     # "Six-bit table ... is the union of at most k ... subcubes" (generator/cover6/gencov.py).  A row whose least cover
     # needs more than k subcubes is false as posted: (None, 'false') then, and the unit goes back with that reason.
     d = f'{S}/desk/cover'; os.makedirs(d, exist_ok=True)
+    # a proof built and compiled ahead of the opening (scratch cov/pre.py), when it is for exactly this statement
+    pre = f'{S}/cov/pre/{step.replace("-", "_")}.lean'
+    if os.path.exists(pre + '.ok') and os.path.exists(pre + '.stmt') and open(pre + '.stmt').read().strip() == stmt.strip():
+        return pre, 'compiled ahead | ' + open(pre + '.ok').read().strip()[-30:]
     sf = f'{d}/stmt_{step}.txt'; open(sf, 'w').write(stmt); out = f'{d}/{step.replace("-", "_")}.lean'
     try: r = subprocess.run(['python3', 'generator/cover6/gencov.py', step, sf, out], capture_output=True, text=True, timeout=240)
     except subprocess.TimeoutExpired: return None, 'the search took too long'
@@ -490,7 +494,7 @@ while True:
             elif why == 'false':
                 rr = subprocess.run(['python3', 'generator/desk.py', 'release', step, 'statement_seems_false'], capture_output=True, text=True)
                 log('subcube row', step, 'needs more subcubes than the statement allows: handed back as statement_seems_false |', rr.stdout.strip()[:60])
-                time.sleep(57)
+                time.sleep(4)
             else:
                 log('subcube row', step, ':', str(why)[:160])
     elif title.startswith('Tables ') and 'has a wire for each' in title:
