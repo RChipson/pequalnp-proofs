@@ -10,7 +10,7 @@ os.chdir('/home/user/pequalnp-proofs')
 MIN=float(sys.argv[1]) if len(sys.argv)>1 else 100; GAP=float(os.environ.get('SNIPE_GAP','3.0'))
 STREAMS=[(6298,6508),(6510,6670),(6672,7318)]; end=time.time()+MIN*60; LIST=S+'/gaps_sweep.json'
 ENV=dict(os.environ,PATH=os.path.expanduser('~/.elan/bin')+':'+os.environ['PATH'])
-done=set(); sends=[]; last=0; state={'un':[], 'op':[], 't':0}; lock=threading.Lock()
+done=set(); later={}; sends=[]; last=0; state={'un':[], 'op':[], 't':0}; lock=threading.Lock()
 def log(*a): print(time.strftime('%H:%M:%S',time.gmtime()),*a,flush=True)
 def refresher():
     while time.time()<end:
@@ -63,14 +63,18 @@ log('twin watch for',MIN,'minutes; one request every',GAP,'s'); k=0; burst=None;
 while time.time()<end and not state['t']: time.sleep(1)
 while time.time()<end:
     reap()
-    with lock: un=[x for x in state['un'] if x[1] not in done]; op=[x for x in state.get('op',[]) if x[1] not in done]
+    with lock: un=[x for x in state['un'] if x[1] not in done]; op=[x for x in state.get('op',[]) if x[1] not in done and later.get(x[1],0)<time.time()]
     if op:
         # a twin the list shows open and free: asked for at once, the proof is ready
-        num,t,stmt=op[0]; a=ask(t,stmt); done.add(t)
+        num,t,stmt=op[0]; a=ask(t,stmt)
+        if a in ('ours','gone'): done.add(t)
+        else: later[t]=time.time()+90
         if a=='other': log('held by another:',t)
         continue
     per=[[x for x in un if a<=x[0]<=b] for a,b in STREAMS]
-    if not any(per): log('no unopened twin with a proof is left'); break
+    if not any(per):
+        # every twin is open: only the list is watched now, for twins that fall free again
+        time.sleep(4); continue
     if burst is not None and per[burst] and run<8: s=burst
     else:
         burst=None; run=0
