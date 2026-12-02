@@ -52,6 +52,19 @@ for try in 1 2 3; do
   [ "$SEEN" != "?" ] && break
   sleep 25
 done
+if [ "$SEEN" != 0 ] && [ "$SEEN" != "?" ]; then
+  # join.txt: a unit you took is yours alone while you hold it.  When our lease is the first one (its terms do not say
+  # "racing another holder") and was issued before every pull request that is there, those came from later, racing
+  # or leaseless proofs, and ours is still sent.  (A pull request older than our lease is a first holder's: we drop.)
+  FIRST=$(gh api -X GET search/issues -f q="repo:open-goat/pequalnp-proofs is:pr in:title $ID" --jq '[.items[] | select(.title | test("(^|[^0-9A-Za-z-])'$ID'($|[^0-9])")) | .created_at] | min' 2>/dev/null || echo "")
+  OURS=$(python3 -c "
+import json
+t=json.load(open('.pnp/$STEP.json'))['lease'].get('terms') or {}
+print('' if t.get('race') else (t.get('issued_at') or ''))" 2>/dev/null || echo "")
+  if [ -n "$FIRST" ] && [ -n "$OURS" ] && [[ "${OURS:0:19}" < "${FIRST:0:19}" ]]; then
+    echo "pull requests for $ID are there ($SEEN), all opened after our first lease of ${OURS:0:19}: sending ours"; SEEN=0
+  fi
+fi
 if [ "$SEEN" != 0 ]; then
   echo "a pull request for $ID is already there, or GitHub could not be asked ($SEEN): nothing is sent"
   python3 generator/desk.py release $STEP other | tail -1
