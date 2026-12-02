@@ -230,6 +230,17 @@ def hull_file(step, stmt):
     if r.returncode != 0 or not os.path.exists(out): return None, r.stdout.strip()[-100:]
     ok, last = capped(out, '10', '300')
     return (out, r.stdout.strip()[-90:] + ' | ' + last) if ok else (None, 'does not compile here: ' + last)
+def cover_file(step, stmt):
+    # "Six-bit table ... is the union of at most k ... subcubes" (generator/cover6/gencov.py).  A row whose least cover
+    # needs more than k subcubes is false as posted: (None, 'false') then, and the unit goes back with that reason.
+    d = f'{S}/desk/cover'; os.makedirs(d, exist_ok=True)
+    sf = f'{d}/stmt_{step}.txt'; open(sf, 'w').write(stmt); out = f'{d}/{step.replace("-", "_")}.lean'
+    try: r = subprocess.run(['python3', 'generator/cover6/gencov.py', step, sf, out], capture_output=True, text=True, timeout=240)
+    except subprocess.TimeoutExpired: return None, 'the search took too long'
+    if r.returncode != 0 or not os.path.exists(out):
+        return None, ('false' if 'no cover of at most' in r.stdout else r.stdout.strip()[-100:])
+    ok, last = capped(out, '10', '300')
+    return (out, r.stdout.strip()[-90:] + ' | ' + last) if ok else (None, 'does not compile here: ' + last)
 def tab2_file(step, stmt):
     # "Tables A and B on n inputs: one circuit of at most k gates has a wire for each" (generator/tables2/gen2t.py)
     d = f'{S}/desk/tab2'; os.makedirs(d, exist_ok=True)
@@ -468,6 +479,20 @@ while True:
                 log(sent_word(s), step, '|', why, '|', (s.stdout.strip() or s.stderr.strip()).split('\n')[-1][:200]); sent = True
             else:
                 log('hull row', step, ':', str(why)[:160])
+    elif 'ix-bit table' in title and 'axis-aligned subcubes' in title and (d['lease'].get('terms') or {}).get('kind') == 'prove':
+        if str(g.get('pr_open', '0')) not in ('0', 'None'):
+            log(step, 'subcube row with a pull request already waiting')
+        else:
+            out, why = cover_file(step, stmt)
+            if out:
+                s = subprocess.run(['bash', 'generator/submit.sh', step, out], capture_output=True, text=True, env=dict(ENV, NOCHECK='1', BG_RELEASE='1'))
+                log(sent_word(s), step, '|', why, '|', (s.stdout.strip() or s.stderr.strip()).split('\n')[-1][:200]); sent = True
+            elif why == 'false':
+                rr = subprocess.run(['python3', 'generator/desk.py', 'release', step, 'statement_seems_false'], capture_output=True, text=True)
+                log('subcube row', step, 'needs more subcubes than the statement allows: handed back as statement_seems_false |', rr.stdout.strip()[:60])
+                time.sleep(57)
+            else:
+                log('subcube row', step, ':', str(why)[:160])
     elif title.startswith('Tables ') and 'has a wire for each' in title:
         if str(g.get('pr_open', '0')) not in ('0', 'None'):
             log(step, 'two-table row with a pull request already waiting')
