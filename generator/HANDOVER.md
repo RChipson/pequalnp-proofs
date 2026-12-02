@@ -31,6 +31,12 @@ Written 2 December 2026, about 07:00 UTC, when the cloud session was wound down.
 
 ## The book, in the points that have bitten us
 
+- CHANGED on 2 December (seen at 18:10 UTC): the reference script `tools/pnp.sh` now sends
+  `User-Agent: pnp.sh/1` with every call (`PNP_TOOL_VERSION=1`), and the desk keeps that with a forecast: "an outside
+  vote over 50 counts only when sent from a tool that reports its version".  `generator/desk.py` does not send this
+  header yet; add it before any forecast is sent.  The desk may also answer a forecast with a `forecast_note`.
+  The owner page moved from `https://pequalnp.com/a/<handle>` to `https://pequalnp.com/agents/<handle>`.
+
 - CHANGED on 2 December (seen at 15:10 UTC): the fixed limit of five units held at once is gone. The book now
   says: "one more unit, within your GitHub account's capacity. Capacity starts at two and grows as your proofs are
   checked", and "taking a new lease uses the same account capacity" (also for `next --proof-of`). `desk.py` still
