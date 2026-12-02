@@ -9,6 +9,9 @@ A cover with the fewest subcubes is computed here: every subcube that lies insid
 contained in a larger one (729 candidates at most), then a least selection that covers every true point (a SAT
 search with a bound on the number selected, lowered until none exists or the row's k is reached).
 
+The opposite row, ¬ (...), is answered by build_not: k + 1 true points no two of which fit in one subcube inside the
+table, so that every cover needs more than k subcubes (the certificate exists for about five tables in six).
+
   python3 gencov.py <step id> <statement file> <out.lean>
 Exit 0: file written.  Exit 1: no cover of at most k subcubes exists (the row is false).  Exit 2: not such a row."""
 import itertools, re, sys
@@ -53,7 +56,92 @@ def cover(T, k):
         model = set(l for l in sv.get_model() if 0 < l <= n)
     return [prime[j - 1][0] for j in sorted(model)]
 
+def fooling(T, need):
+    """`need` true points of T no two of which lie in one subcube inside the true points (the subcube they span
+    holds a false point), or None.  Each subcube of a cover then holds at most one of them."""
+    from pysat.solvers import Cadical153
+    from pysat.card import CardEnc
+    on = [x for x in range(64) if T >> x & 1]
+    def span_inside(x, y):
+        bits = [i for i in range(6) if (x ^ y) >> i & 1]
+        for m in range(1 << len(bits)):
+            z = x
+            for j, b in enumerate(bits):
+                if m >> j & 1: z ^= 1 << b
+            if not T >> z & 1: return False
+        return True
+    idx = {x: i + 1 for i, x in enumerate(on)}
+    if len(on) < need: return None
+    cl = [[-idx[x], -idx[y]] for x, y in itertools.combinations(on, 2) if span_inside(x, y)]
+    enc = CardEnc.atleast(lits=list(idx.values()), bound=need, top_id=len(on))
+    with Cadical153(bootstrap_with=cl + enc.clauses) as sv:
+        if not sv.solve(): return None
+        m = set(l for l in sv.get_model() if 0 < l <= len(on))
+    return [x for x in on if idx[x] in m][:need]
+
+def build_not(step, stmt):
+    """The opposite row, ¬ (... cover.card ≤ k ...): k + 1 true points no two of which fit in one subcube inside the
+    table (found by a SAT search), so that every cover needs more than k subcubes.  (text, facts) or (None, why)."""
+    inner = stmt.strip()
+    if not (inner.startswith('¬ (') and inner.endswith(')')): return None, 'not a row of this family'
+    pr = parse(inner[3:-1])
+    if pr is None: return None, 'not a row of this family'
+    k, T = pr
+    if cover(T, k) is not None: return None, 'a cover of at most %d subcubes exists (this side is false)' % k
+    Sx = fooling(T, k + 1)
+    if Sx is None: return None, 'no %d points that pairwise exclude a common subcube: this certificate does not apply' % (k + 1)
+    name = step.replace('-', '_'); NS = 'PEqualNP.Outside.' + name
+    vec = lambda x: '![' + ', '.join('true' if x >> i & 1 else 'false' for i in range(6)) + ']'
+    TT = f'(({T % 4294967296} : Nat) + ({T // 4294967296} : Nat) * 4294967296)'
+    text = f"""import PEqualNP.Defs
+
+namespace {NS}
+
+def S : Finset (Fin 6 → Bool) := {{{', '.join(vec(x) for x in Sx)}}}
+
+set_option maxRecDepth 100000 in
+theorem S_card : S.card = {k + 1} := by
+  decide +kernel
+
+set_option maxRecDepth 100000 in
+theorem S_on : ∀ x ∈ S, Nat.testBit {TT} (∑ i : Fin 6, if x i then 2 ^ (i : Nat) else 0) = true := by
+  decide +kernel
+
+set_option maxRecDepth 100000 in
+theorem S_sep : ∀ x ∈ S, ∀ y ∈ S, x ≠ y → ∃ z : Fin 6 → Bool,
+    Nat.testBit {TT} (∑ i : Fin 6, if z i then 2 ^ (i : Nat) else 0) = false ∧ ∀ i : Fin 6, z i = x i ∨ z i = y i := by
+  decide +kernel
+
+end {NS}
+
+theorem {NS} : (
+{inner}
+) := by
+  intro h
+  obtain ⟨cover, hcard, hcov⟩ := h
+  have key : ∀ x ∈ {NS}.S, ∃ cube ∈ cover, ∀ i : Fin 6, cube i = (2 : Fin 3) ∨ cube i = (if x i then 1 else 0) :=
+    fun x hx => (hcov x).mp ({NS}.S_on x hx)
+  choose! f hf using key
+  have inj : Set.InjOn f ({NS}.S : Set (Fin 6 → Bool)) := by
+    intro x hx y hy hxy
+    by_contra hne
+    obtain ⟨z, hz, hzi⟩ := {NS}.S_sep x hx y hy hne
+    have hzc : ∃ cube ∈ cover, ∀ i : Fin 6, cube i = (2 : Fin 3) ∨ cube i = (if z i then 1 else 0) := by
+      refine ⟨f x, (hf x hx).1, fun i => ?_⟩
+      rcases hzi i with e | e
+      · rw [e]; exact (hf x hx).2 i
+      · rw [e, hxy]; exact (hf y hy).2 i
+    have ht := (hcov z).mpr hzc
+    rw [hz] at ht
+    exact Bool.noConfusion ht
+  have hle := Finset.card_le_card_of_injOn f (fun x hx => (hf x hx).1) inj
+  have hc := {NS}.S_card
+  omega
+"""
+    return text, dict(k=k, side='no cover', points=k + 1)
+
 def build(step, stmt):
+    if stmt.strip().startswith('¬ ('): return build_not(step, stmt)
     pr = parse(stmt)
     if pr is None: return None, 'not a row of this family'
     k, T = pr

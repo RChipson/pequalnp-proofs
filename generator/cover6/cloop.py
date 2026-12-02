@@ -35,7 +35,11 @@ def rows():
         except Exception: pass
     try: gaps = json.load(open(LIST))['gaps']
     except Exception: return []
-    return [g for g in gaps if (g.get('title') or '').startswith('Six-bit table with low word ') and ('exact cover by at most' in (g.get('title') or '') or 'is the union of at most' in (g.get('title') or ''))
+    # (any wording of the family, and its opposite rows: the statement decides, not the title)
+    def ours(g):
+        st = (g.get('statement') or '').strip()
+        return gencov.parse(st[3:-1] if st.startswith('¬ (') and st.endswith(')') else st) is not None
+    return [g for g in gaps if 'ix-bit table' in (g.get('title') or '') and ours(g)
             and str(g.get('pr_open', '0')) in ('0', 'None') and not g.get('held_now') and g.get('offerable_now') is not False]
 
 def claim(rs):
