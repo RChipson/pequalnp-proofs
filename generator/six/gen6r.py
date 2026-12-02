@@ -253,7 +253,7 @@ end %s
     out.append('theorem %s : (\n%s\n) :=\n  ⟨%s,\n    %s⟩\n' % (NS, stmt.strip(), up, low))
     return '\n'.join(out)
 
-def build(step, tmpl, vmax, work, log=print, ks=(11, 12, 13), time_secs=1500):
+def build(step, tmpl, vmax, work, log=print, time_secs=1500):
     """(text, V, facts) for a value unit of the family, or (None, None, why)."""
     m = re.search(r'Nat\.testBit (\d+) \(6 \* i\.val \+ j\.val\)', tmpl)
     if not m or '@@VALUE@@' not in tmpl or 'ReadsBack 12 C' not in tmpl: return None, None, 'not a row of this family'
@@ -262,21 +262,21 @@ def build(step, tmpl, vmax, work, log=print, ks=(11, 12, 13), time_secs=1500):
     if not ones or not zeros: return None, None, 'a constant table'
     os.makedirs(work, exist_ok=True); name0 = 'V_time_' + step.replace('-', '_'); t0 = time.time()
     nproc = int(os.environ.get('GEN6V_NPROC', '2')); bound = [min(1, maxnot) if maxnot is not None else 1]
-    # 1. the least k with a circuit of k gates in the short SAT searches (one for each set of inputs)
-    hit = None
-    for k in ks:
-        if k > vmax: break
-        sets = gen6v.input_sets(T, k)
-        hit = gen6v.sat_pool(T, k, sets, bound, work, name0, 4, nproc) or gen6v.sat_pool(T, k, sets, bound, work, name0, 15, nproc)
-        if hit: break
-    if hit is None: return None, None, 'no circuit of %s gates in the short searches (%d s)' % ('/'.join(map(str, ks)), int(time.time() - t0))
-    gates = hit[0]; V = len(gates); cap = V - 1
-    log('a circuit of', V, 'gates by SAT (inputs %s) after' % hit[1], int(time.time() - t0), 's')
-    # 2. a sub-grid for every set of inputs a circuit of cap gates could read
-    plans, none, sets = plans_for(T, cap)
-    log(len(plans), 'of', len(sets), 'sets of inputs have a sub-grid; reduced sizes', sorted({p[4] for p in plans}), '|', int(time.time() - t0), 's')
-    if none and any(len(U) < cap for U in none):
-        return None, None, 'no sub-grid for %d sets of inputs (with gates to spare): the direct check would be too slow' % len([U for U in none if len(U) < cap])
+    # 1. and 2. together, for k = 9, 10, ...: a sub-grid is looked for, for every set of inputs, that rules out k
+    # gates on that set.  The sets left without one are the only ones a circuit of k gates could read: SAT looks
+    # for it there.  The first k with a circuit is the value; the sub-grids found for k - 1 are the plan.
+    hit = None; prev = None
+    for k in range(9, min(13, vmax) + 1):
+        plans, none, sets = plans_for(T, k)
+        log('at', k, 'gates:', len(plans), 'of', len(sets), 'sets of inputs are ruled out by a sub-grid |', int(time.time() - t0), 's')
+        if none:
+            hit = gen6v.sat_pool(T, k, none, bound, work, name0, 8, nproc) or gen6v.sat_pool(T, k, none, bound, work, name0, 60, nproc)
+            if hit: break
+        prev = (plans, none, sets)
+    if hit is None: return None, None, 'no circuit of at most %d gates found (%d s)' % (min(13, vmax), int(time.time() - t0))
+    if prev is None: return None, None, 'a circuit of 9 gates already: below the range prepared here'
+    gates = hit[0]; V = len(gates); cap = V - 1; plans, none, sets = prev
+    log('a circuit of', V, 'gates by SAT (inputs %s) after' % hit[1], int(time.time() - t0), 's |', len(none), 'sets of inputs at', cap, 'gates are left to the direct check')
     # 3. the kernel's own check of every root, timed
     name = step.replace('L-', 'V_').replace('-', '_') + '__k%d' % V
     lf = f'{work}/{name0}.log'; pf = f'{work}/{name0}.lean'
