@@ -486,7 +486,7 @@ def sat_pool(T, k, sets, bounds, work, tag, secs, nproc=3, deadline=None):
             if pr.poll() is None: pr.kill()
     return found
 
-def build(step, tmpl, vmax, work, log=print, thr=3000, budget=5000, plan_secs=1500, top=11, sat_secs=12):
+def build(step, tmpl, vmax, work, log=print, thr=3000, budget=5000, plan_secs=1500, top=11, sat_secs=10):
     """(text, V, facts) for a value unit of the family whose value is at most top, or (None, None, why).
     (The engine text used here refutes ten gates in a few minutes; eleven gates is beyond it in the time we have.)"""
     m = re.search(r'Nat\.testBit (\d+) \(6 \* i\.val \+ j\.val\)', tmpl)
@@ -498,8 +498,11 @@ def build(step, tmpl, vmax, work, log=print, thr=3000, budget=5000, plan_secs=15
     # 1. a circuit of top gates by SAT: one short search for each set of inputs it could read
     k = min(top, vmax); bounds = [b for b in (1, 2) if maxnot is None or b <= maxnot] or [0]
     sets = input_sets(T, k)
-    hit = sat_pool(T, k, sets, bounds[:1], work, name0, sat_secs)
-    if hit is None and len(bounds) > 1: hit = sat_pool(T, k, sets, bounds[1:], work, name0, sat_secs, deadline=time.time() + 240)
+    # (with the right set of inputs the search answers in a few seconds: a quick pass over every set, then a longer
+    # one; the bound on NOT gates is the unit's own, or one)
+    nproc = int(os.environ.get('GEN6V_NPROC', '2'))
+    hit = sat_pool(T, k, sets, bounds[:1], work, name0, 3, nproc)
+    if hit is None: hit = sat_pool(T, k, sets, bounds[:1], work, name0, sat_secs, nproc)
     if hit is None: return None, None, 'no circuit of %d gates in the short searches over %d sets of inputs (%d s): the value is probably larger' % (k, len(sets), int(time.time() - t0))
     gates = hit[0]; log('a circuit of', k, 'gates by SAT (inputs %s) after' % hit[1], int(time.time() - t0), 's')
     # 2. the engine from a low cap up to one gate below: every round must fail (that last round is the plan of the
