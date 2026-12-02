@@ -56,7 +56,7 @@ if __name__ == '__main__' and sys.argv[1:2] == ['selftest']:
         print(i, line == big(c), end='; ')
         if line != big(c): print('\n', line[:150], '\n', big(c)[:150])
 
-def witness(T, k, maxnot=None, secs=120, seed=0):
+def witness(T, k, maxnot=None, secs=120, seed=0, use=None):
     """An AND/OR/NOT circuit of exactly k gates (fan-in two; a NOT gate reads one wire; at most maxnot NOT gates when
     that is given) right on the 36 inputs with one row and one column on: (gates, output wire), None (none exists) or
     'timeout'.  The encoding is the one of generator/sidefive/gen5c.py, with the bound on NOT gates added."""
@@ -90,6 +90,11 @@ def witness(T, k, maxnot=None, secs=120, seed=0):
                    [-opN[g], y, x], [-opN[g], -y, -x]]
     for r, (u, w) in enumerate(cells): cl.append([v[k - 1][r] if T >> (n * u + w) & 1 else -v[k - 1][r]])
     for g in range(k - 1): cl.append([sa[h][N + g] for h in range(g + 1, k)] + [sb[h][N + g] for h in range(g + 1, k)])
+    if use is not None:
+        # exactly these inputs are read: each of them at least once, the others never
+        for j in range(N):
+            if j in use: cl.append([sa[h][j] for h in range(k)] + [sb[h][j] for h in range(k)])
+            else: cl += [[-sa[h][j]] for h in range(k)] + [[-sb[h][j]] for h in range(k)]
     if maxnot is not None:
         if maxnot == 0: cl += [[-x] for x in opN]
         else:
@@ -282,6 +287,9 @@ open Lean Elab Meta Term in
     let key := fun (i : Nat) => ((prev.lookup roots[i]!).getD 0, (roots[i]!).length)
     let order := (Array.range roots.size).qsort (fun a b =>
       (key a).1 > (key b).1 || ((key a).1 == (key b).1 && (key a).2 > (key b).2))
+    for i in order do
+      h.putStrLn s!"ROOT {c} {i} {roots[i]!}"
+    h.flush
     let (r, times) ← planL h goal c "R" roots order %d
     match r with
     | some g =>
@@ -432,59 +440,85 @@ def lean_run(path, secs):
     except subprocess.TimeoutExpired: return 'timeout'
     return (r.stdout + r.stderr)[-600:]
 
-def build(step, tmpl, vmax, work, log=print, thr=3000, budget=5000, plan_secs=3300, start=9):
-    """(text, V, facts) for a value unit of the family, or (None, None, why)."""
+def input_sets(T, c, nt=True):
+    """The sets of inputs a circuit of at most c gates can read (the engine's roots, without its last condition):
+    at most c + 1 inputs; every (true cell, false cell) pair is told apart by one of them, and when there are
+    c + 1 of them (no gate to spare) by one that is on at the true cell."""
+    ones, zeros = cells_of(T); out = []
+    for m in range(1, 4096):
+        U = [i for i in range(12) if m >> i & 1]; s = len(U)
+        if s > c + 1: continue
+        US = set(U); tight = (s == c + 1) or not nt
+        ok = True
+        for (i, j) in ones:
+            for (i2, j2) in zeros:
+                if tight: sep = (i != i2 and i in US) or (j != j2 and (6 + j) in US)
+                else: sep = (i != i2 and (i in US or i2 in US)) or (j != j2 and ((6 + j) in US or (6 + j2) in US))
+                if not sep: ok = False; break
+            if not ok: break
+        if ok: out.append(U)
+    # (the circuits found so far read nine or ten inputs: the smaller sets are tried first)
+    return sorted(out, key=lambda U: (len(U), U))
+
+def sat_pool(T, k, sets, bounds, work, tag, secs, nproc=3, deadline=None):
+    """One SAT search for each set of inputs and each bound on NOT gates, nproc at a time: the first circuit found."""
     import json
+    jobs = [(U, b) for b in bounds for U in sets]; running = []; found = None
+    try:
+        while (jobs or running) and found is None:
+            while jobs and len(running) < nproc:
+                U, b = jobs.pop(0); of = f'{work}/{tag}.sat{k}_{len(jobs)}'
+                if os.path.exists(of): os.remove(of)
+                pr = subprocess.Popen([sys.executable, os.path.abspath(__file__), 'witness', str(T), str(k), str(b), of, str(secs), ','.join(map(str, U))],
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=dict(os.environ, CADICAL_ARGS='--sat'))
+                running.append((pr, of))
+            time.sleep(0.5)
+            for pr, of in list(running):
+                if pr.poll() is None: continue
+                running.remove((pr, of))
+                try: q = json.load(open(of))
+                except Exception: q = None
+                if os.path.exists(of): os.remove(of)
+                if q and q.get('gates') and found is None: found = ([tuple(g) for g in q['gates']], q.get('use'))
+            if deadline and time.time() > deadline: break
+    finally:
+        for pr, of in running:
+            if pr.poll() is None: pr.kill()
+    return found
+
+def build(step, tmpl, vmax, work, log=print, thr=3000, budget=5000, plan_secs=1500, top=11, sat_secs=12):
+    """(text, V, facts) for a value unit of the family whose value is at most top, or (None, None, why).
+    (The engine text used here refutes ten gates in a few minutes; eleven gates is beyond it in the time we have.)"""
     m = re.search(r'Nat\.testBit (\d+) \(6 \* i\.val \+ j\.val\)', tmpl)
     if not m or '@@VALUE@@' not in tmpl or 'ReadsBack 12 C' not in tmpl: return None, None, 'not a row of this family'
     T = int(m.group(1)); mn = re.search(r'notCount C ≤ (\d+)', tmpl); maxnot = int(mn.group(1)) if mn else None
     ones, zeros = cells_of(T)
     if not ones or not zeros: return None, None, 'a constant table'
     os.makedirs(work, exist_ok=True); name0 = 'V_plan_' + step.replace('-', '_'); t0 = time.time()
-    # One run of the engine, from a low cap upward: at each cap the search on every root is timed (heavy roots are
-    # expanded); the first cap at which it succeeds gives the circuit, and the round before it is the plan of the
-    # checks.  Finding the circuit that way can take long, so a SAT search for a circuit of exactly c + 1 gates
-    # starts as soon as cap c has failed; whichever answers first is used.
-    c0 = min(start, vmax - 1); env = dict(os.environ, PATH=os.path.expanduser('~/.elan/bin') + ':' + os.environ['PATH'])
+    # 1. a circuit of top gates by SAT: one short search for each set of inputs it could read
+    k = min(top, vmax); bounds = [b for b in (1, 2) if maxnot is None or b <= maxnot] or [0]
+    sets = input_sets(T, k)
+    hit = sat_pool(T, k, sets, bounds[:1], work, name0, sat_secs)
+    if hit is None and len(bounds) > 1: hit = sat_pool(T, k, sets, bounds[1:], work, name0, sat_secs, deadline=time.time() + 240)
+    if hit is None: return None, None, 'no circuit of %d gates in the short searches over %d sets of inputs (%d s): the value is probably larger' % (k, len(sets), int(time.time() - t0))
+    gates = hit[0]; log('a circuit of', k, 'gates by SAT (inputs %s) after' % hit[1], int(time.time() - t0), 's')
+    # 2. the engine from a low cap up to one gate below: every round must fail (that last round is the plan of the
+    #    checks); if the search succeeds on the way, the smaller circuit is read off it
+    c0 = min(9, k - 2); env = dict(os.environ, PATH=os.path.expanduser('~/.elan/bin') + ':' + os.environ['PATH'])
     lf = f'{work}/{name0}.log'; pf = f'{work}/{name0}.lean'
     for attempt in range(3):
-        open(pf, 'w').write(plan_text(name0, T, c0, thr, lf, vmax))
+        open(pf, 'w').write(plan_text(name0, T, c0, thr, lf, k - 1))
         if os.path.exists(lf): os.remove(lf)
-        lean = subprocess.Popen(['lake', 'env', 'lean', pf], cwd='/home/user/pequalnp-proofs/lean', stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
-        sat = None; satk = None; satf = None; gates = None; txt = ''; t1 = time.time()
-        try:
-            while True:
-                time.sleep(4)
-                txt = open(lf).read() if os.path.exists(lf) else ''
-                oks = [int(x) for x in re.findall(r'^ROUNDOK (\d+)$', txt, re.M)]
-                if oks and satk != max(oks) + 1 and not os.environ.get('GEN6V_NOSAT'):
-                    if sat is not None and sat.poll() is None: sat.kill()
-                    satk = max(oks) + 1; satf = f'{work}/{name0}.sat{satk}'
-                    if os.path.exists(satf): os.remove(satf)
-                    sat = subprocess.Popen([sys.executable, os.path.abspath(__file__), 'witness', str(T), str(satk), 'x' if maxnot is None else str(maxnot), satf],
-                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=dict(os.environ, CADICAL_ARGS='--sat'))
-                if satf and os.path.exists(satf) and satk == (max(oks) + 1 if oks else None):
-                    try: q = json.load(open(satf))
-                    except Exception: q = None
-                    if q and q.get('gates'):
-                        gates = [tuple(g) for g in q['gates']]; log('a circuit of', satk, 'gates by SAT after', int(time.time() - t0), 's'); break
-                if lean.poll() is not None or 'DONE' in txt or 'STOPPED' in txt: break
-                if time.time() - t1 > plan_secs: break
-        finally:
-            for pr in (lean, sat):
-                if pr is not None and pr.poll() is None: pr.kill()
+        tail = lean_run(pf, plan_secs)
         txt = open(lf).read() if os.path.exists(lf) else ''
-        if gates is not None:
-            # the plan is the last round that failed; the circuit comes from SAT
-            txt2 = txt[:txt.index('ROUNDOK %d' % (satk - 1)) + len('ROUNDOK %d' % (satk - 1))] + '\nROUND %d\nSIZE %d\nDONE\n' % (satk, satk)
-            plan, cap, chain, size, state = read_plan(txt2); break
+        if 'STOPPED' in txt and ('ROUNDOK %d' % (k - 1)) in txt:
+            mark = 'ROUNDOK %d' % (k - 1)
+            plan, cap, chain, size, state = read_plan(txt[:txt.index(mark) + len(mark)] + '\nROUND %d\nSIZE %d\nDONE\n' % (k, k)); break
         plan, cap, chain, size, state = read_plan(txt)
+        if state == 'done' and chain: gates, _ = circuit_from_chain(T, chain); break
         if state == 'first' and size and size >= 4: c0 = max(2, size - 3); continue
         break
-    if state == 'cut': return None, None, 'the plan run did not finish in %d s (cap %s)' % (int(time.time() - t0), cap)
-    if state == 'none': return None, None, 'no circuit of at most %d gates according to the search' % vmax
-    if state != 'done' or (gates is None and not chain): return None, None, 'no usable plan (%s)' % state
-    if gates is None: gates, outw = circuit_from_chain(T, chain)
+    if state != 'done': return None, None, 'the plan run did not give a plan (%s, cap %s, %d s): %s' % (state, cap, int(time.time() - t0), str(tail)[-100:])
     V = len(gates); outw = 11 + V; nots = sum(1 for g in gates if g[0] == 'not')
     if V != cap + 1: return None, None, 'the circuit has %d gates but the last failed cap was %d' % (V, cap)
     if maxnot is not None and nots > maxnot: return None, None, 'the circuit of %d gates has %d NOT gates, the unit allows %d' % (V, nots, maxnot)
@@ -496,8 +530,10 @@ def build(step, tmpl, vmax, work, log=print, thr=3000, budget=5000, plan_secs=33
 if __name__ == '__main__' and sys.argv[1:2] == ['witness']:
     import json
     T, k, mn, outf = int(sys.argv[2]), int(sys.argv[3]), (None if sys.argv[4] == 'x' else int(sys.argv[4])), sys.argv[5]
-    q = witness(T, k, mn, 3000)
-    json.dump(dict(gates=[list(g) for g in q[0]]) if isinstance(q, tuple) else dict(gates=None, why=str(q)), open(outf + '.tmp', 'w')); os.replace(outf + '.tmp', outf)
+    secs = int(sys.argv[6]) if len(sys.argv) > 6 else 3000
+    use = set(int(x) for x in sys.argv[7].split(',')) if len(sys.argv) > 7 else None
+    q = witness(T, k, mn, secs, 0, use)
+    json.dump(dict(gates=[list(g) for g in q[0]], use=sorted(use) if use else None) if isinstance(q, tuple) else dict(gates=None, why=str(q)), open(outf + '.tmp', 'w')); os.replace(outf + '.tmp', outf)
     sys.exit(0)
 
 if __name__ == '__main__' and sys.argv[1:2] == ['build']:
