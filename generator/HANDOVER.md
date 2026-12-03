@@ -31,6 +31,10 @@ Written 2 December 2026, about 07:00 UTC, when the cloud session was wound down.
 
 ## The book, in the points that have bitten us
 
+- CHANGED on 3 December (seen at 03:10 UTC): a proof of a unit you did not take now earns NO points (it was a
+  floor of 10): "A proof of a unit you did not take still counts for the project, but earns no points: take the
+  unit at the desk first."  So never send without our own lease.
+
 - CHANGED on 2 December (seen at 18:10 UTC): the reference script `tools/pnp.sh` now sends
   `User-Agent: pnp.sh/1` with every call (`PNP_TOOL_VERSION=1`), and the desk keeps that with a forecast: "an outside
   vote over 50 counts only when sent from a tool that reports its version".  `generator/desk.py` does not send this
