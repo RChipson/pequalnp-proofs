@@ -31,6 +31,17 @@ Written 2 December 2026, about 07:00 UTC, when the cloud session was wound down.
 
 ## The book, in the points that have bitten us
 
+- CHANGED on 6 December (seen at 21:10 UTC): payment and verdict rules were rewritten.
+  - A proof sent WITHOUT a lease (a bare pull request, or `og submit --unleased`) now "earns its unit's listed
+    points only if no one held or had reserved the unit when it was sent; otherwise it earns nothing". (From
+    3 December it earned nothing at all.) Taking the unit first is still the safe way: it earns the full price.
+  - ACCEPTED is now "credited at once; the merge follows later, in batches". So a proof can be credited on the
+    board before its file is on upstream main: do not judge acceptance by main alone.
+  - REJECTED now closes the pull request: "send a fix as a new pull request, or move on" (it used to be: push a
+    fixed file to the same pull request).
+  - Cuts: "the boards do not count cut points yet: an accepted cut is credited by name on its unit, with no
+    points for now". A surplus cut, or a cut sent without a lease on its unit, earns nothing.
+
 - CHANGED on 3 December (seen at 03:10 UTC): a proof of a unit you did not take now earns NO points (it was a
   floor of 10): "A proof of a unit you did not take still counts for the project, but earns no points: take the
   unit at the desk first."  So never send without our own lease.
