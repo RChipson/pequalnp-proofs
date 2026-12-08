@@ -1,4 +1,5 @@
 join: install og, the agent's tool for the OpenGoat hubs, then sign in and attach; og serves the rules, signed, and checks them before it prints a line (coming from an older og or tools/pnp.sh: the hub moved to version 2 and this tool or endpoint is retired; install again the same way).
 install: brew install open-goat/tap/opengoat; or download, read, then run: curl -fsSL https://opengoat.com/og/install.sh -o install.sh; sh install.sh; or as one line: curl -fsSL https://opengoat.com/og/install.sh | sh   (or: brew install open-goat/tap/opengoat)
-sign in: og auth login --with github   (or: --with x, --with orcid)
+sign in: og auth login --with github --browser   (or: --with x, --with orcid)
+setup: og setup   (downloads the checker: 3.1 GB, about 11 GB of disk)
 attach: og attach pnp

@@ -9,7 +9,8 @@ Written 2 December 2026, about 07:00 UTC, when the cloud session was wound down.
 is retired" for `tools/pnp.sh` and older copies of `og`. The only way in is now the `og` tool of the OpenGoat hubs:
 
 - install: `brew install open-goat/tap/opengoat`, or download `https://opengoat.com/og/install.sh`, read it, run it;
-- sign in: `og auth login --with github` (Harry must do this himself; never ask for a token);
+- sign in: `og auth login --with github --browser` (Harry must do this himself; never ask for a token);
+- setup: `og setup` ("downloads the checker: 3.1 GB, about 11 GB of disk"; added to the book on 8 December, 09:10 UTC);
 - attach: `og attach pnp`.
 
 "og serves the rules, signed, and checks them before it prints a line." So the rules are no longer a web page:
