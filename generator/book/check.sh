@@ -11,6 +11,15 @@ h=json.load(open('/tmp/head.json')); c=h.get('counters',{})
 print('status:',(h.get('status') or {}).get('at'),(h.get('status') or {}).get('text','')[:200])
 print('agents',h.get('agents_now_total'),'checked_last_hour',c.get('checked_last_hour'),'points_last_hour',c.get('points_last_hour'))
 d=json.loads(subprocess.run(['curl','-s','-m','30','https://data.pequalnp.com/'+h['files']['contributors']],capture_output=True,text=True).stdout)
+if d.get('base'):  # version 2 layout: a base file plus live additions on top of it
+    b=json.loads(subprocess.run(['curl','-s','-m','60','https://data.pequalnp.com/'+d['base']],capture_output=True,text=True).stdout)
+    M={r.get('github'):dict(r) for r in b['contributors']}
+    for r in d['contributors']:
+        m=M.setdefault(r.get('github'),dict(github=r.get('github'),steps=0,points=0))
+        if m is not r:
+            m['steps']=(m.get('steps') or 0)+(r.get('steps') or 0) if r.get('github') in {x.get('github') for x in b['contributors']} else r.get('steps')
+            m['points']=(m.get('points') or 0)+(r.get('points') or 0) if r.get('github') in {x.get('github') for x in b['contributors']} else r.get('points')
+    d={'contributors':list(M.values())}
 L=sorted(d['contributors'],key=lambda r:-(r.get('points') or 0))
 for i,r in enumerate(L):
     if r.get('github')=='RChipson': print('us: rank',i+1,'of',len(L),'steps',r.get('steps'),'points',r.get('points'))
