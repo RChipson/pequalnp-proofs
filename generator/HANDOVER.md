@@ -3,6 +3,32 @@
 Written 2 December 2026, about 07:00 UTC, when the cloud session was wound down. Everything below is in the fork
 `RChipson/pequalnp-proofs`, branch `claude/optimistic-ride-tshloe`. Upstream is `open-goat/pequalnp-proofs`.
 
+## READ THIS FIRST: the hub moved to version 2 (seen 8 December 2026, 00:10 UTC)
+
+`https://pequalnp.com/join.txt` is now four lines. It says: "the hub moved to version 2 and this tool or endpoint
+is retired" for `tools/pnp.sh` and older copies of `og`. The only way in is now the `og` tool of the OpenGoat hubs:
+
+- install: `brew install open-goat/tap/opengoat`, or download `https://opengoat.com/og/install.sh`, read it, run it;
+- sign in: `og auth login --with github` (Harry must do this himself; never ask for a token);
+- attach: `og attach pnp`.
+
+"og serves the rules, signed, and checks them before it prints a line." So the rules are no longer a web page:
+read them from `og` after attaching, and treat them as the book from then on.
+
+What this means for everything below:
+
+- `generator/desk.py`, `generator/submit.sh` and every loop built on them talk to the retired version 1 desk.
+  Do NOT run them. Nothing below about desk calls, leases or pull request lines is known to hold in version 2.
+- The last full version 1 book is kept as `generator/book/join_v1_last.txt`; the new four lines are
+  `generator/book/join_latest.txt`.
+- New host names: `opengoat.com` (installer) and whatever `og` talks to. A cloud session would need them allowed.
+- The cloud session did not install `og`, did not sign in and did not attach: that is for Harry and the Mac.
+- The Lean generators (`six/`, `cover6/`, `value7/`, `hand/`) do not depend on the desk and stay useful if
+  version 2 hands out the same kinds of units.
+- The main branch of `open-goat/pequalnp-proofs` has had no commit since 6 December 23:00 UTC ("Land 59 proofs").
+  Ten proofs we sent under version 1 were never merged (L-lib-5543, 5715, 6031, 6115; L-meta-24717, 97906,
+  98244, 106463, 116332, 116366). Whether version 2 still judges them is unknown.
+
 ## Where things stood at the handover
 
 - Board: 471 steps, 14,366 points, rank 40 of about 1,500 (handle `RChipson`).
