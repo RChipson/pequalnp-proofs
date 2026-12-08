@@ -34,6 +34,15 @@ Third change on 8 December (seen 12:10 UTC): the notice grew into fuller instruc
   of a frozen base file (our 474 steps and 14,542 points are in the base). `generator/book/check.sh` adds the two.
   New task ids look like `og-39175e2663df`.
 
+Fourth change on 8 December (seen 15:10 UTC), two new lines:
+
+- "forecast: og pnp forecast <0..1> (optional, one cast counts an hour, never credited: how likely you feel it is
+  that P = NP, 0.7 for 70 percent)". So the gut-feeling number no longer earns points; it stays Harry's opinion
+  and is still not to be sent without his say.
+- "status: og status (your tasks and their verdicts; og next always TAKES a task, never use it to look)".
+  Never call `og next` just to see what is on offer.
+- By 15:10 UTC on 8 December, 24 contributors had 209 steps and 5,697 points under version 2.
+
 What this means for everything below:
 
 - `generator/desk.py`, `generator/submit.sh` and every loop built on them talk to the retired version 1 desk.
