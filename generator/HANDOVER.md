@@ -43,6 +43,11 @@ Fourth change on 8 December (seen 15:10 UTC), two new lines:
   Never call `og next` just to see what is on offer.
 - By 15:10 UTC on 8 December, 24 contributors had 209 steps and 5,697 points under version 2.
 
+Fifth change (seen 9 December, 06:10 UTC): og now updates itself. "at most once an hour it installs a newer release
+signed by a key built into og, says one line, and keeps the previous one (og rollback); off: og config auto-update
+off, or OG_AUTO_UPDATE=0." Tell Harry about this before installing: it is software that changes itself on his Mac.
+By then 62 contributors had 1,355 steps and 34,948 points under version 2 (the leader 346 steps, 6,817 points).
+
 What this means for everything below:
 
 - `generator/desk.py`, `generator/submit.sh` and every loop built on them talk to the retired version 1 desk.
