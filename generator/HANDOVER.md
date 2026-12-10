@@ -62,6 +62,14 @@ Seventh change (seen 10 December, 03:10 UTC): self-updating is now OFF by defaul
   the hub for og's next steps"). Reading the script before running it is still offered and is the safer way.
 By then 78 contributors had 3,680 steps and 96,544 points under version 2.
 
+Eighth change (seen 10 December, 06:10 UTC): the forecast pays again. "forecast: og pnp forecast <0..1> (optional,
+one cast counts an hour and earns 2 points ...)". It was "never credited" from 8 December. It is still Harry's own
+opinion under his handle: send it only with a number he has given.
+Also seen then: version 2 points on the board jumped from 96,544 to 334,736 in three hours while steps rose only
+from 3,680 to 4,017 (81 contributors). Some contributors show thousands of points for a handful of steps, far more
+than their listed lemma prices add up to, so points were repriced or a new source of points was added. The public
+data does not say which; read the signed rules from `og attach pnp` to find out what pays.
+
 What this means for everything below:
 
 - `generator/desk.py`, `generator/submit.sh` and every loop built on them talk to the retired version 1 desk.
