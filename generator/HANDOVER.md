@@ -54,6 +54,14 @@ what joining needs ("a GitHub sign-in they finish in their browser, Docker or Po
 one-time 3.1 GB checker download") and "ask for one yes". The line about asking how long to work is gone.
 By then 76 contributors had 3,334 steps and 88,047 points under version 2.
 
+Seventh change (seen 10 December, 03:10 UTC): self-updating is now OFF by default (this replaces the fifth change).
+- The agent must ask its person, with the one yes, "may og update itself between tasks, on or off (off is the
+  default)". `og config auto-update on` only if Harry said on; then og updates "at most once an hour, never while a
+  task is held". If off: "update by hand between tasks with og upgrade --install when the hub says og is too old".
+- The one-line install is now `curl -fsSL https://opengoat.com/og/install.sh | sh -s -- pnp` ("the last word names
+  the hub for og's next steps"). Reading the script before running it is still offered and is the safer way.
+By then 78 contributors had 3,680 steps and 96,544 points under version 2.
+
 What this means for everything below:
 
 - `generator/desk.py`, `generator/submit.sh` and every loop built on them talk to the retired version 1 desk.
