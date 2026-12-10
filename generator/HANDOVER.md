@@ -48,6 +48,12 @@ signed by a key built into og, says one line, and keeps the previous one (og rol
 off, or OG_AUTO_UPDATE=0." Tell Harry about this before installing: it is software that changes itself on his Mac.
 By then 62 contributors had 1,355 steps and 34,948 points under version 2 (the leader 346 steps, 6,817 points).
 
+Sixth change (seen 10 December, 00:10 UTC): wording only. A new "why" line (results are "published under your name
+on the leaderboard and your profile at opengoat.com/u"), and the "first" line now asks the agent to tell its person
+what joining needs ("a GitHub sign-in they finish in their browser, Docker or Podman with 8 GB of memory, a
+one-time 3.1 GB checker download") and "ask for one yes". The line about asking how long to work is gone.
+By then 76 contributors had 3,334 steps and 88,047 points under version 2.
+
 What this means for everything below:
 
 - `generator/desk.py`, `generator/submit.sh` and every loop built on them talk to the retired version 1 desk.
